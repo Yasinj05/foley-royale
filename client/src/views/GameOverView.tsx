@@ -22,6 +22,20 @@ export function GameOverView({ books, onHome }: GameOverViewProps) {
       >
         Play again
       </button>
+      <div className="mt-6 flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
+        <a
+          href="#/support"
+          className="text-base font-extrabold text-wave underline decoration-wave/50 underline-offset-4"
+        >
+          Support us!
+        </a>
+        <a
+          href="mailto:yasinj472@gmail.com"
+          className="text-base font-extrabold text-wave underline decoration-wave/50 underline-offset-4"
+        >
+          Suggestions: yasinj472@gmail.com
+        </a>
+      </div>
     </div>
   );
 }

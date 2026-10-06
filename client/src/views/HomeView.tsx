@@ -32,7 +32,8 @@ export function HomeView({ connected, error, onCreate, onJoin }: HomeViewProps) 
   const needsCode = mode === "join" && roomCode.trim().length < 6;
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-5xl flex-col justify-center gap-8 px-4 py-10 sm:px-6 lg:flex-row lg:items-center">
+    <div className="mx-auto flex min-h-screen max-w-5xl flex-col justify-center px-4 py-10 sm:px-6">
+      <div className="flex flex-col gap-8 lg:flex-row lg:items-center">
       <motion.div
         initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
@@ -139,6 +140,13 @@ export function HomeView({ connected, error, onCreate, onJoin }: HomeViewProps) 
               : "Join the game"}
         </button>
       </motion.form>
+      </div>
+      <a
+        href="#/support"
+        className="mt-8 self-start text-base font-extrabold text-wave underline decoration-wave/50 underline-offset-4"
+      >
+        Support us!
+      </a>
     </div>
   );
 }

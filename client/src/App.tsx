@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useGameSocket } from "./hooks/useGameSocket";
 import { AudioTurnView } from "./views/AudioTurnView";
 import { GameOverView } from "./views/GameOverView";
@@ -6,10 +7,28 @@ import { HomeView } from "./views/HomeView";
 import { LobbyView } from "./views/LobbyView";
 import { PromptInputView } from "./views/PromptInputView";
 import { ShowcaseView } from "./views/ShowcaseView";
+import { SupportView } from "./views/SupportView";
+
+function useHashPath(): string {
+  const [hash, setHash] = useState(() => window.location.hash);
+
+  useEffect(() => {
+    const onHashChange = () => setHash(window.location.hash);
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  return hash;
+}
 
 export default function App() {
+  const hash = useHashPath();
   const game = useGameSocket();
   const { room, selfId, turn, showcase, gameOverBooks } = game;
+
+  if (hash === "#/support") {
+    return <SupportView />;
+  }
 
   if (gameOverBooks || room?.state === "GAME_OVER") {
     return <GameOverView books={gameOverBooks} onHome={game.resetToHome} />;
