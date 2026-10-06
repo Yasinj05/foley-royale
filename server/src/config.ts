@@ -9,8 +9,10 @@ export const config = {
   enableMongo: process.env.ENABLE_MONGO === "true",
   /** Use "*" to allow tunnel / LAN shares (reflects request Origin). */
   clientOrigin: clientOriginEnv === "*" ? true : clientOriginEnv,
-  maxAudioBytes: 100 * 1024,
-  maxPayloadBytes: 200 * 1024,
+  /** Decoded clip size. A 20s browser recording is often a few hundred KB. */
+  maxAudioBytes: 1024 * 1024,
+  /** Socket message cap. Must fit that clip as base64, which is about 4/3 larger. */
+  maxPayloadBytes: 2 * 1024 * 1024,
   initialPromptSeconds: 35,
   audioStepSeconds: 20,
   textStepSeconds: 20,
