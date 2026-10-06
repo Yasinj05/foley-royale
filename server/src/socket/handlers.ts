@@ -3,6 +3,7 @@ import type { RoomManager } from "../game/RoomManager.js";
 import {
   createRoomSchema,
   joinRoomSchema,
+  showcaseReactSchema,
   submitStepSchema,
 } from "./events.js";
 
@@ -71,6 +72,16 @@ export function registerSocketHandlers(
         ack?.({ ok: true });
       } catch (err) {
         ack?.(ackError(err instanceof Error ? err.message : "Failed to advance showcase"));
+      }
+    });
+
+    socket.on("showcase:react", (payload, ack) => {
+      try {
+        const data = showcaseReactSchema.parse(payload ?? {});
+        roomManager.reactToShowcase(socket.id, data.bookIndex, data.stepIndex, data.emoji);
+        ack?.({ ok: true });
+      } catch (err) {
+        ack?.(ackError(err instanceof Error ? err.message : "Failed to react"));
       }
     });
 

@@ -66,6 +66,11 @@ export function AudioTurnView({
           {promptText}
         </h1>
         <p className="mt-2 text-lg text-muted">Make this sound with your mouth.</p>
+        {turn.soundRule ? (
+          <p className="mt-4 max-w-md rounded-2xl bg-amber/15 px-4 py-3 text-lg font-extrabold text-amber">
+            Your rule: {turn.soundRule}
+          </p>
+        ) : null}
 
         <div className="mt-6">
           <TimerRing timeLeft={room.timeLeft} max={room.timerMax || 10} danger />

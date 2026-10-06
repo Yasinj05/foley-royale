@@ -5,6 +5,34 @@ import { PlayerList } from "../components/PlayerList";
 import { TimerRing } from "../components/TimerRing";
 import type { RoomState, TurnPayload } from "../lib/types";
 
+const sceneIdeas = [
+  "A toaster launching bread into a ceiling fan",
+  "A cat knocking a glass off the table",
+  "A dog shaking water off its fur",
+  "Someone slipping on a banana peel",
+  "A balloon slowly letting all the air out",
+  "Popcorn popping until the lid flies off",
+  "A bee buzzing around a closed jar",
+  "Footsteps, then a huge splash",
+  "A squeaky door and a startled gasp",
+  "Rain on a roof, then one big thunderclap",
+  "A zipper stuck halfway, then a rip",
+  "A robot slowing down and powering off",
+] as const;
+
+function pickSceneIdeas(count: number): string[] {
+  const pool = [...sceneIdeas];
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const current = pool[i];
+    const swap = pool[j];
+    if (current === undefined || swap === undefined) continue;
+    pool[i] = swap;
+    pool[j] = current;
+  }
+  return pool.slice(0, count);
+}
+
 interface PromptInputViewProps {
   room: RoomState;
   selfId: string | null;
@@ -20,6 +48,7 @@ export function PromptInputView({
   onSubmit,
 }: PromptInputViewProps) {
   const [value, setValue] = useState("");
+  const [ideas] = useState(() => pickSceneIdeas(3));
   const [busy, setBusy] = useState(false);
   const submitted = room.players.find((p) => p.id === selfId)?.hasSubmitted;
 
@@ -49,6 +78,30 @@ export function PromptInputView({
             </p>
           </div>
           <TimerRing timeLeft={room.timeLeft} max={room.timerMax || 25} />
+        </div>
+
+        <div className="mb-4">
+          <p className="text-sm font-bold text-muted">Need an idea? Tap one, or write your own.</p>
+          <div className="mt-2 flex flex-col gap-2">
+            {ideas.map((idea) => {
+              const selected = value === idea;
+              return (
+                <button
+                  key={idea}
+                  type="button"
+                  disabled={Boolean(submitted) || busy}
+                  onClick={() => setValue(idea)}
+                  className={`min-h-11 rounded-2xl px-4 py-3 text-left text-base font-bold disabled:opacity-50 ${
+                    selected
+                      ? "bg-wave text-studio"
+                      : "bg-panel text-ink ring-1 ring-white/10"
+                  }`}
+                >
+                  {idea}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <form

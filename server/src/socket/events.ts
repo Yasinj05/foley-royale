@@ -11,6 +11,14 @@ export const joinRoomSchema = z.object({
   avatarUrl: z.string().optional(),
 });
 
+export const reactionEmojis = ["😂", "❤️", "🔥", "👏", "😮", "🤔"] as const;
+
+export const showcaseReactSchema = z.object({
+  bookIndex: z.number().int().nonnegative(),
+  stepIndex: z.number().int().nonnegative(),
+  emoji: z.enum(reactionEmojis),
+});
+
 export const submitStepSchema = z.object({
   bookId: z.string().min(1),
   type: z.enum(["TEXT", "AUDIO"]),

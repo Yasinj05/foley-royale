@@ -1,14 +1,24 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronRight, Mic, Play, Type, Volume2 } from "lucide-react";
-import type { ChainStep, RoomState, ShowcasePayload } from "../lib/types";
+import { ChevronRight, Mic, Play, SmilePlus, Type, Volume2 } from "lucide-react";
+import {
+  reactionEmojis,
+  type ChainStep,
+  type ReactionEmoji,
+  type RoomState,
+  type ShowcasePayload,
+  type ShowcaseReaction,
+} from "../lib/types";
 
 interface ShowcaseViewProps {
   room: RoomState;
   selfId: string | null;
   showcase: ShowcasePayload | null;
+  reactions: ShowcaseReaction[];
   error: string | null;
   onNext: () => Promise<boolean>;
+  onReact: (bookIndex: number, stepIndex: number, emoji: ReactionEmoji) => Promise<boolean>;
 }
 
 function playStepAudio(
@@ -30,16 +40,91 @@ function playStepAudio(
   });
 }
 
+function EmojiBar({
+  anchor,
+  row,
+  mine,
+  onPick,
+  onClose,
+}: {
+  anchor: HTMLButtonElement;
+  row: HTMLElement;
+  mine: ReactionEmoji | null;
+  onPick: (emoji: ReactionEmoji) => void;
+  onClose: () => void;
+}) {
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const rect = anchor.getBoundingClientRect();
+  const width = reactionEmojis.length * 44 + 16;
+  const left = Math.min(Math.max(8, rect.left), window.innerWidth - width - 8);
+  const top = Math.max(8, rect.top - 58);
+
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (barRef.current?.contains(target) || row.contains(target)) return;
+      onClose();
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [onClose, row]);
+
+  return createPortal(
+    <div
+      ref={barRef}
+      style={{ top, left }}
+      className="fixed z-50 flex items-center gap-0.5 rounded-full border border-white/10 bg-panel px-1.5 py-1 shadow-lg"
+    >
+      {reactionEmojis.map((emoji) => (
+        <button
+          key={emoji}
+          type="button"
+          aria-label={`React with ${emoji}`}
+          aria-pressed={mine === emoji}
+          onClick={() => onPick(emoji)}
+          className={`flex h-11 w-11 items-center justify-center rounded-full text-2xl ${
+            mine === emoji ? "bg-white/15" : ""
+          }`}
+        >
+          {emoji}
+        </button>
+      ))}
+    </div>,
+    document.body,
+  );
+}
+
 function ChatBubble({
   step,
   isLatest,
+  reactions,
+  selfId,
+  pickerOpen,
+  onTogglePicker,
+  onClosePicker,
+  onReact,
   onReplay,
 }: {
   step: ChainStep;
   isLatest: boolean;
+  reactions: ShowcaseReaction[];
+  selfId: string | null;
+  pickerOpen: boolean;
+  onTogglePicker: () => void;
+  onClosePicker: () => void;
+  onReact: (emoji: ReactionEmoji) => void;
   onReplay: (step: ChainStep) => void;
 }) {
   const isText = step.type === "TEXT";
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const reactButtonRef = useRef<HTMLButtonElement | null>(null);
+  const mine = reactions.find((reaction) => reaction.playerId === selfId)?.emoji ?? null;
+  const grouped = reactionEmojis.flatMap((emoji) => {
+    const people = reactions.filter((reaction) => reaction.emoji === emoji);
+    if (people.length === 0) return [];
+    return [{ emoji, people }];
+  });
 
   return (
     <motion.div
@@ -47,6 +132,7 @@ function ChatBubble({
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={{ duration: 0.35 }}
       className={`flex gap-3 ${isLatest ? "" : "opacity-90"}`}
+      ref={rowRef}
     >
       <img
         src={step.authorAvatar}
@@ -60,43 +146,93 @@ function ChatBubble({
             {isText ? <Type size={12} aria-hidden /> : <Mic size={12} aria-hidden />}
             {step.isPlaceholder ? "Skipped this turn" : isText ? "Wrote" : "Made a sound"}
           </span>
+          <button
+            ref={reactButtonRef}
+            type="button"
+            aria-label="Add a reaction"
+            aria-expanded={pickerOpen}
+            onClick={onTogglePicker}
+            className={`ml-auto inline-flex h-8 w-8 items-center justify-center rounded-full ${
+              pickerOpen ? "bg-studio text-ink" : "text-muted"
+            }`}
+          >
+            <SmilePlus size={16} aria-hidden />
+          </button>
         </div>
 
-        {isText ? (
-          <div
-            className={`rounded-2xl rounded-tl-md px-4 py-3 text-lg leading-snug font-semibold ${
-              isLatest
-                ? "bg-wave/15 text-wave ring-1 ring-wave/30"
-                : "bg-studio/80 text-ink"
-            }`}
-          >
-            {step.content || "—"}
-          </div>
-        ) : (
-          <div
-            className={`flex items-center gap-3 rounded-2xl rounded-tl-md px-4 py-3 ${
-              isLatest
-                ? "bg-rec/15 ring-1 ring-rec/30"
-                : "bg-studio/80"
-            }`}
-          >
-            {step.content ? (
+        <div onClick={onTogglePicker} className="cursor-pointer text-left">
+          {isText ? (
+            <div
+              className={`rounded-2xl rounded-tl-md px-4 py-3 text-lg leading-snug font-semibold ${
+                isLatest
+                  ? "bg-wave/15 text-wave ring-1 ring-wave/30"
+                  : "bg-studio/80 text-ink"
+              }`}
+            >
+              {step.content || "—"}
+            </div>
+          ) : (
+            <div
+              className={`flex flex-wrap items-center gap-3 rounded-2xl rounded-tl-md px-4 py-3 ${
+                isLatest
+                  ? "bg-rec/15 ring-1 ring-rec/30"
+                  : "bg-studio/80"
+              }`}
+            >
+              {step.content ? (
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onReplay(step);
+                  }}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-full bg-rec px-4 py-2 text-base font-extrabold text-white"
+                >
+                  <Play size={16} fill="currentColor" aria-hidden />
+                  Play sound
+                </button>
+              ) : (
+                <span className="text-base text-muted">No sound was recorded</span>
+              )}
+              {isLatest && step.content ? (
+                <span className="text-sm font-semibold text-muted">Playing now</span>
+              ) : null}
+              {step.soundRule ? (
+                <span className="text-sm font-bold text-amber">Rule: {step.soundRule}</span>
+              ) : null}
+            </div>
+          )}
+        </div>
+
+        {grouped.length > 0 ? (
+          <div className="-mt-2 ml-3 flex flex-wrap gap-1.5">
+            {grouped.map(({ emoji, people }) => (
               <button
+                key={emoji}
                 type="button"
-                onClick={() => onReplay(step)}
-                className="inline-flex min-h-11 items-center gap-2 rounded-full bg-rec px-4 py-2 text-base font-extrabold text-white"
+                aria-pressed={mine === emoji}
+                aria-label={`${emoji} from ${people.map((person) => person.username).join(", ")}`}
+                onClick={() => onReact(emoji)}
+                className={`inline-flex min-h-8 items-center gap-1 rounded-full px-2 py-0.5 text-sm font-bold ${
+                  mine === emoji ? "bg-wave/25 ring-1 ring-wave" : "bg-studio"
+                }`}
               >
-                <Play size={16} fill="currentColor" aria-hidden />
-                Play sound
+                <span className="text-base leading-none">{emoji}</span>
+                <span>{people.length}</span>
               </button>
-            ) : (
-              <span className="text-base text-muted">No sound was recorded</span>
-            )}
-            {isLatest && step.content ? (
-              <span className="text-sm font-semibold text-muted">Playing now</span>
-            ) : null}
+            ))}
           </div>
-        )}
+        ) : null}
+
+        {pickerOpen && reactButtonRef.current && rowRef.current ? (
+          <EmojiBar
+            anchor={reactButtonRef.current}
+            row={rowRef.current}
+            mine={mine}
+            onPick={onReact}
+            onClose={onClosePicker}
+          />
+        ) : null}
       </div>
     </motion.div>
   );
@@ -106,15 +242,19 @@ export function ShowcaseView({
   room,
   selfId,
   showcase,
+  reactions,
   error,
   onNext,
+  onReact,
 }: ShowcaseViewProps) {
   const isHost = selfId === room.hostId;
   const book = showcase?.book ?? null;
   const stepIndex = showcase?.stepIndex ?? 0;
+  const bookIndex = showcase?.bookIndex ?? 0;
   const revealed = book?.steps.slice(0, stepIndex + 1) ?? [];
   const latest = revealed[revealed.length - 1] ?? null;
 
+  const [openStep, setOpenStep] = useState<number | null>(null);
   const [needsGesture, setNeedsGesture] = useState(false);
   const [pendingAudio, setPendingAudio] = useState<ChainStep | null>(null);
   const feedRef = useRef<HTMLDivElement | null>(null);
@@ -145,6 +285,10 @@ export function ShowcaseView({
       setPendingAudio(step);
     }
   };
+
+  useEffect(() => {
+    setOpenStep(null);
+  }, [bookIndex, stepIndex]);
 
   useEffect(() => {
     feedRef.current?.scrollTo({
@@ -216,6 +360,20 @@ export function ShowcaseView({
                 key={`${showcase?.bookIndex}-${step.stepIndex}-${step.authorId}`}
                 step={step}
                 isLatest={i === revealed.length - 1}
+                reactions={reactions.filter(
+                  (reaction) =>
+                    reaction.bookIndex === bookIndex && reaction.stepIndex === step.stepIndex,
+                )}
+                selfId={selfId}
+                pickerOpen={openStep === step.stepIndex}
+                onTogglePicker={() =>
+                  setOpenStep((current) => (current === step.stepIndex ? null : step.stepIndex))
+                }
+                onClosePicker={() => setOpenStep(null)}
+                onReact={(emoji) => {
+                  setOpenStep(null);
+                  void onReact(bookIndex, step.stepIndex, emoji);
+                }}
                 onReplay={replay}
               />
             ))}
@@ -244,7 +402,7 @@ export function ShowcaseView({
         </button>
       ) : (
         <p className="mt-4 text-center text-base text-muted" role="status">
-          Watch along. The host will show the next part.
+          Tap any message to react. The host will show the next part.
         </p>
       )}
       {error ? (

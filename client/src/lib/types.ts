@@ -26,6 +26,7 @@ export interface ChainStep {
   content: string;
   mimeType?: string;
   isPlaceholder?: boolean;
+  soundRule?: string;
 }
 
 export interface Book {
@@ -61,6 +62,7 @@ export interface TurnPayload {
   type: StepType;
   previousStep: ChainStep | null;
   recordMaxMs: number;
+  soundRule: string | null;
 }
 
 export interface ShowcasePayload {
@@ -69,6 +71,18 @@ export interface ShowcasePayload {
   totalBooks: number;
   book: Book | null;
   step: ChainStep | null;
+}
+
+export const reactionEmojis = ["😂", "❤️", "🔥", "👏", "😮", "🤔"] as const;
+
+export type ReactionEmoji = (typeof reactionEmojis)[number];
+
+export interface ShowcaseReaction {
+  bookIndex: number;
+  stepIndex: number;
+  playerId: string;
+  username: string;
+  emoji: ReactionEmoji;
 }
 
 export type AckResponse<T = unknown> =

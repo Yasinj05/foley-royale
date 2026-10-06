@@ -25,6 +25,8 @@ export interface ChainStep {
   content: string;
   mimeType?: string;
   isPlaceholder?: boolean;
+  /** Shown on audio steps. Not sent to the next player. */
+  soundRule?: string;
 }
 
 export interface Book {
@@ -37,6 +39,18 @@ export interface Book {
 export interface ShowcaseCursor {
   bookIndex: number;
   stepIndex: number;
+}
+
+export const reactionEmojis = ["😂", "❤️", "🔥", "👏", "😮", "🤔"] as const;
+
+export type ReactionEmoji = (typeof reactionEmojis)[number];
+
+export interface ShowcaseReaction {
+  bookIndex: number;
+  stepIndex: number;
+  playerId: string;
+  username: string;
+  emoji: ReactionEmoji;
 }
 
 export interface Room {
@@ -53,12 +67,16 @@ export interface Room {
   playerBookMap: Map<string, string>;
   /** players who have submitted for the current step */
   playerSubmissions: Set<string>;
+  /** playerId → rule drawn for the current audio step */
+  soundRuleByPlayer: Map<string, string>;
   timer: ReturnType<typeof setInterval> | null;
   timeLeft: number;
   timerMax: number;
   phaseEndsAt: number | null;
   lastActivityAt: number;
   showcase: ShowcaseCursor;
+  /** `${bookIndex}:${stepIndex}` → playerId → that player's reaction */
+  showcaseReactions: Map<string, Map<string, ShowcaseReaction>>;
 }
 
 export interface SanitizedPlayer {
@@ -97,4 +115,5 @@ export interface TurnPayload {
   type: StepType;
   previousStep: ChainStep | null;
   recordMaxMs: number;
+  soundRule: string | null;
 }

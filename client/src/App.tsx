@@ -62,8 +62,10 @@ export default function App() {
         room={room}
         selfId={selfId}
         showcase={showcase}
+        reactions={game.reactions}
         error={game.error}
         onNext={game.showcaseNext}
+        onReact={game.reactToShowcase}
       />
     );
   }

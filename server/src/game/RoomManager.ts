@@ -5,8 +5,10 @@ import type {
   ChainStep,
   GameState,
   Player,
+  ReactionEmoji,
   Room,
   SanitizedRoomState,
+  ShowcaseReaction,
   StepType,
   TurnPayload,
 } from "./types.js";
@@ -25,8 +27,24 @@ function avatarFor(username: string): string {
   return `https://api.dicebear.com/9.x/fun-emoji/svg?seed=${encodeURIComponent(username)}`;
 }
 
+const soundRules = [
+  "One sound only.",
+  "End with a scream.",
+  "Whisper the whole thing.",
+  "Do it in slow motion.",
+] as const;
+
 function stepTypeForIndex(stepIndex: number): StepType {
   return stepIndex % 2 === 0 ? "TEXT" : "AUDIO";
+}
+
+function drawSoundRule(): string {
+  const index = Math.floor(Math.random() * soundRules.length);
+  return soundRules[index] ?? soundRules[0];
+}
+
+function reactionKey(bookIndex: number, stepIndex: number): string {
+  return `${bookIndex}:${stepIndex}`;
 }
 
 /** N≥3 → N steps; 2 players need Text→Audio→Guess so each album has a full pass. */
@@ -76,12 +94,14 @@ export class RoomManager {
       totalSteps: 0,
       playerBookMap: new Map(),
       playerSubmissions: new Set(),
+      soundRuleByPlayer: new Map(),
       timer: null,
       timeLeft: 0,
       timerMax: 0,
       phaseEndsAt: null,
       lastActivityAt: Date.now(),
       showcase: { bookIndex: 0, stepIndex: 0 },
+      showcaseReactions: new Map(),
     };
 
     this.rooms.set(code, room);
@@ -207,6 +227,8 @@ export class RoomManager {
       mimeType:
         expectedType === "AUDIO" ? payload.mimeType || "audio/webm" : undefined,
       isPlaceholder: expectedType === "AUDIO" && !content,
+      soundRule:
+        expectedType === "AUDIO" ? room.soundRuleByPlayer.get(socketId) : undefined,
     });
 
     room.playerSubmissions.add(socketId);
@@ -242,6 +264,51 @@ export class RoomManager {
     this.touch(room);
     this.emitShowcase(room);
     this.broadcastState(room);
+  }
+
+  reactToShowcase(
+    socketId: string,
+    bookIndex: number,
+    stepIndex: number,
+    emoji: ReactionEmoji,
+  ): void {
+    const room = this.requireRoom(socketId);
+    if (room.state !== "SHOWCASE") {
+      throw new Error("You can react once the reveal starts.");
+    }
+
+    const player = room.players.get(socketId);
+    if (!player) throw new Error("We couldn't find you in this game.");
+
+    const book = room.books[bookIndex];
+    const revealed =
+      bookIndex === room.showcase.bookIndex &&
+      stepIndex <= room.showcase.stepIndex &&
+      book?.steps[stepIndex];
+    if (!revealed) throw new Error("That part isn't on screen yet.");
+
+    const key = reactionKey(bookIndex, stepIndex);
+    let byPlayer = room.showcaseReactions.get(key);
+    if (!byPlayer) {
+      byPlayer = new Map();
+      room.showcaseReactions.set(key, byPlayer);
+    }
+
+    const existing = byPlayer.get(socketId);
+    if (existing?.emoji === emoji) {
+      byPlayer.delete(socketId);
+    } else {
+      byPlayer.set(socketId, {
+        bookIndex,
+        stepIndex,
+        playerId: socketId,
+        username: player.username,
+        emoji,
+      });
+    }
+
+    this.touch(room);
+    this.emitReactions(room);
   }
 
   handleDisconnect(socketId: string): void {
@@ -384,6 +451,13 @@ export class RoomManager {
       room.playerBookMap.set(assigneeId, book.id);
     }
 
+    room.soundRuleByPlayer = new Map();
+    if (type === "AUDIO") {
+      for (const playerId of room.playerBookMap.keys()) {
+        room.soundRuleByPlayer.set(playerId, drawSoundRule());
+      }
+    }
+
     const duration =
       stepIndex === 0
         ? config.initialPromptSeconds
@@ -435,6 +509,7 @@ export class RoomManager {
         type,
         previousStep,
         recordMaxMs: config.audioRecordMaxMs,
+        soundRule: type === "AUDIO" ? (room.soundRuleByPlayer.get(playerId) ?? null) : null,
       };
 
       this.io.to(playerId).emit("room:turn_start", payload);
@@ -471,6 +546,7 @@ export class RoomManager {
       authorAvatar: player.avatarUrl,
       content: type === "TEXT" ? reason : "",
       isPlaceholder: true,
+      soundRule: type === "AUDIO" ? room.soundRuleByPlayer.get(playerId) : undefined,
     };
     book.steps.push(step);
   }
@@ -495,8 +571,10 @@ export class RoomManager {
     room.playerSubmissions = new Set();
     room.playerBookMap = new Map();
     room.showcase = { bookIndex: 0, stepIndex: 0 };
+    room.showcaseReactions = new Map();
     this.touch(room);
     this.emitShowcase(room);
+    this.emitReactions(room);
     this.broadcastState(room);
   }
 
@@ -518,6 +596,14 @@ export class RoomManager {
         : null,
       step,
     });
+  }
+
+  private emitReactions(room: Room): void {
+    const reactions: ShowcaseReaction[] = [];
+    for (const byPlayer of room.showcaseReactions.values()) {
+      for (const reaction of byPlayer.values()) reactions.push(reaction);
+    }
+    this.io.to(room.code).emit("showcase:reactions", { reactions });
   }
 
   private finishGame(room: Room): void {
