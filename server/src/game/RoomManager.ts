@@ -7,6 +7,7 @@ import type {
   Player,
   ReactionEmoji,
   Room,
+  RoomMonitor,
   SanitizedRoomState,
   ShowcaseReaction,
   StepType,
@@ -50,6 +51,23 @@ function reactionKey(bookIndex: number, stepIndex: number): string {
 /** N≥3 → N steps; 2 players need Text→Audio→Guess so each album has a full pass. */
 function chainLength(playerCount: number): number {
   return playerCount === 2 ? 3 : playerCount;
+}
+
+function phaseLabel(state: Room["state"]): string {
+  switch (state) {
+    case "LOBBY":
+      return "Waiting to start";
+    case "INITIAL_PROMPT":
+      return "Writing scenes";
+    case "AUDIO_STEP":
+      return "Making sounds";
+    case "TEXT_STEP":
+      return "Guessing";
+    case "SHOWCASE":
+      return "Reveal";
+    case "GAME_OVER":
+      return "Finished";
+  }
 }
 
 export class RoomManager {
@@ -361,6 +379,29 @@ export class RoomManager {
 
     this.touch(room);
     this.broadcastState(room);
+  }
+
+  monitor(): RoomMonitor {
+    const entries = [...this.rooms.values()].map((room) => {
+      const players = [...room.players.values()];
+      return {
+        code: room.code,
+        phase: phaseLabel(room.state),
+        players: players.length,
+        connected: players.filter((player) => player.connected).length,
+        names: players.map((player) =>
+          player.connected ? player.username : `${player.username} (away)`,
+        ),
+        idleSeconds: Math.max(0, Math.floor((Date.now() - room.lastActivityAt) / 1000)),
+      };
+    });
+
+    return {
+      rooms: entries.length,
+      players: entries.reduce((total, entry) => total + entry.players, 0),
+      connected: entries.reduce((total, entry) => total + entry.connected, 0),
+      entries,
+    };
   }
 
   sanitize(room: Room): SanitizedRoomState {

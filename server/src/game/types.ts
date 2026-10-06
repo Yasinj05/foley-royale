@@ -109,6 +109,22 @@ export interface SanitizedRoomState {
   }>;
 }
 
+export interface RoomMonitorEntry {
+  code: string;
+  phase: string;
+  players: number;
+  connected: number;
+  names: string[];
+  idleSeconds: number;
+}
+
+export interface RoomMonitor {
+  rooms: number;
+  players: number;
+  connected: number;
+  entries: RoomMonitorEntry[];
+}
+
 export interface TurnPayload {
   bookId: string;
   stepIndex: number;

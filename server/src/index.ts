@@ -1,5 +1,6 @@
+import { timingSafeEqual } from "node:crypto";
 import cors from "cors";
-import express from "express";
+import express, { type Request } from "express";
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
@@ -8,7 +9,24 @@ import { Server } from "socket.io";
 import { config } from "./config.js";
 import { connectDb } from "./db/connect.js";
 import { RoomManager } from "./game/RoomManager.js";
+import { renderStatusPage } from "./monitor/page.js";
 import { registerSocketHandlers } from "./socket/handlers.js";
+
+function presentedToken(req: Request): string {
+  const header = req.get("authorization");
+  if (header?.toLowerCase().startsWith("bearer ")) return header.slice(7).trim();
+  const query = req.query.token;
+  return typeof query === "string" ? query : "";
+}
+
+function tokenMatches(given: string): boolean {
+  const expected = config.statusToken;
+  if (!expected || !given) return false;
+  const provided = Buffer.from(given);
+  const secret = Buffer.from(expected);
+  if (provided.length !== secret.length) return false;
+  return timingSafeEqual(provided, secret);
+}
 
 const clientDist = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -29,8 +47,30 @@ async function main(): Promise<void> {
 
   const app = express();
   app.use(cors({ origin: config.clientOrigin }));
+
+  const httpServer = createServer(app);
+  const io = new Server(httpServer, {
+    cors: { origin: config.clientOrigin },
+    maxHttpBufferSize: config.maxPayloadBytes,
+  });
+  const roomManager = new RoomManager(io);
+  registerSocketHandlers(io, roomManager);
+
   app.get("/health", (_req, res) => {
     res.json({ ok: true, service: "foley-royale" });
+  });
+
+  app.get("/status", (req, res) => {
+    if (!tokenMatches(presentedToken(req))) {
+      res.status(404).type("text/plain").send("Not found");
+      return;
+    }
+    const monitor = roomManager.monitor();
+    if (req.accepts(["html", "json"]) === "json") {
+      res.json(monitor);
+      return;
+    }
+    res.type("html").send(renderStatusPage(monitor));
   });
 
   if (existsSync(path.join(clientDist, "index.html"))) {
@@ -51,7 +91,11 @@ async function main(): Promise<void> {
         next();
         return;
       }
-      if (req.path.startsWith("/socket.io") || req.path === "/health") {
+      if (
+        req.path.startsWith("/socket.io") ||
+        req.path === "/health" ||
+        req.path === "/status"
+      ) {
         next();
         return;
       }
@@ -61,15 +105,6 @@ async function main(): Promise<void> {
     });
     console.log("[server] serving built client");
   }
-
-  const httpServer = createServer(app);
-  const io = new Server(httpServer, {
-    cors: { origin: config.clientOrigin },
-    maxHttpBufferSize: config.maxPayloadBytes,
-  });
-
-  const roomManager = new RoomManager(io);
-  registerSocketHandlers(io, roomManager);
 
   httpServer.listen(config.port, () => {
     console.log(`[server] Foley Royale listening on :${config.port}`);

@@ -18,4 +18,6 @@ export const config = {
   textStepSeconds: 20,
   audioRecordMaxMs: 20000,
   inactiveRoomMs: 15 * 60 * 1000,
+  /** Unlocks GET /status. Empty means the page stays hidden. */
+  statusToken: process.env.STATUS_TOKEN ?? "",
 } as const;
