@@ -66,7 +66,8 @@ npm run dev
 |---------|----------------|
 | `npm run dev` | Client + server together |
 | `npm run build` | Production build |
-| `npm run start` | Run built server |
+| `npm run start` | Run built server (also serves the built client) |
+| `npm run share` | Build, then run that server for a public tunnel |
 | `npm run seed` | Seed Mongo prompts (only if Mongo enabled) |
 
 ---
@@ -75,10 +76,16 @@ npm run dev
 
 Microphone access needs **HTTPS** (or `localhost`). Plain `http://` tunnels block the mic.
 
-With the game running (`npm run dev`), open a second terminal:
+Use the built game, not the dev server. The dev server sends every source file separately, and a free tunnel makes each of those trips slow.
 
 ```bash
-ssh -p 443 -R0:localhost:5173 a.pinggy.io
+npm run share
+```
+
+In a second terminal, tunnel the server port:
+
+```bash
+ssh -p 443 -R0:localhost:3001 a.pinggy.io
 ```
 
 Share the printed `https://….pinggy-free.link` (or `.pinggy.net`) URL and the room code.  

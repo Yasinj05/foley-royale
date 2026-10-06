@@ -1,11 +1,19 @@
 import cors from "cors";
 import express from "express";
+import { existsSync } from "node:fs";
 import { createServer } from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Server } from "socket.io";
 import { config } from "./config.js";
 import { connectDb } from "./db/connect.js";
 import { RoomManager } from "./game/RoomManager.js";
 import { registerSocketHandlers } from "./socket/handlers.js";
+
+const clientDist = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../client/dist",
+);
 
 async function main(): Promise<void> {
   if (config.enableMongo) {
@@ -24,6 +32,35 @@ async function main(): Promise<void> {
   app.get("/health", (_req, res) => {
     res.json({ ok: true, service: "foley-royale" });
   });
+
+  if (existsSync(path.join(clientDist, "index.html"))) {
+    app.use(
+      express.static(clientDist, {
+        index: false,
+        setHeaders(res, filePath) {
+          if (filePath.endsWith(".html")) {
+            res.setHeader("Cache-Control", "no-cache");
+            return;
+          }
+          res.setHeader("Cache-Control", "public, max-age=86400");
+        },
+      }),
+    );
+    app.use((req, res, next) => {
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        next();
+        return;
+      }
+      if (req.path.startsWith("/socket.io") || req.path === "/health") {
+        next();
+        return;
+      }
+      res.sendFile(path.join(clientDist, "index.html"), (err) => {
+        if (err) next(err);
+      });
+    });
+    console.log("[server] serving built client");
+  }
 
   const httpServer = createServer(app);
   const io = new Server(httpServer, {

@@ -61,8 +61,3 @@ input,
 textarea {
   font-family: inherit;
 }
-
-:focus-visible {
-  outline: 3px solid var(--color-amber);
-  outline-offset: 3px;
-}
