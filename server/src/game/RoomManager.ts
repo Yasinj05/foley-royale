@@ -53,6 +53,8 @@ function chainLength(playerCount: number): number {
   return playerCount === 2 ? 3 : playerCount;
 }
 
+const occupancyGoals = [5, 10, 25, 50, 100, 250, 500] as const;
+
 function phaseLabel(state: Room["state"]): string {
   switch (state) {
     case "LOBBY":
@@ -73,6 +75,8 @@ function phaseLabel(state: Room["state"]): string {
 export class RoomManager {
   private rooms = new Map<string, Room>();
   private socketRoom = new Map<string, string>();
+  private playerGoalsHit = new Set<number>();
+  private roomGoalsHit = new Set<number>();
   private purgeInterval: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly io: Server) {
@@ -125,6 +129,7 @@ export class RoomManager {
     this.rooms.set(code, room);
     this.socketRoom.set(socketId, code);
     this.broadcastState(room);
+    this.noteOccupancyGoals();
     return room;
   }
 
@@ -159,6 +164,7 @@ export class RoomManager {
     this.socketRoom.set(socketId, room.code);
     this.touch(room);
     this.broadcastState(room);
+    this.noteOccupancyGoals();
     return room;
   }
 
@@ -342,6 +348,7 @@ export class RoomManager {
       if (room.players.size === 0) {
         this.clearTimers(room);
         this.rooms.delete(room.code);
+        this.noteOccupancyGoals();
         return;
       }
       if (room.hostId === socketId) {
@@ -352,6 +359,7 @@ export class RoomManager {
         }
       }
       this.broadcastState(room);
+      this.noteOccupancyGoals();
       return;
     }
 
@@ -372,6 +380,7 @@ export class RoomManager {
         this.broadcastState(room);
         if (this.allRequiredSubmitted(room)) {
           this.advanceAfterStep(room);
+          this.noteOccupancyGoals();
           return;
         }
       }
@@ -379,6 +388,7 @@ export class RoomManager {
 
     this.touch(room);
     this.broadcastState(room);
+    this.noteOccupancyGoals();
   }
 
   monitor(): RoomMonitor {
@@ -701,6 +711,28 @@ export class RoomManager {
         }
         this.rooms.delete(code);
         console.log(`[rooms] purged inactive room ${code}`);
+      }
+    }
+    this.noteOccupancyGoals();
+  }
+
+  private noteOccupancyGoals(): void {
+    const rooms = this.rooms.size;
+    let players = 0;
+    for (const room of this.rooms.values()) {
+      for (const player of room.players.values()) {
+        if (player.connected) players += 1;
+      }
+    }
+
+    for (const goal of occupancyGoals) {
+      if (players >= goal && !this.playerGoalsHit.has(goal)) {
+        this.playerGoalsHit.add(goal);
+        console.log(`[goal] ${goal} players are in games`);
+      }
+      if (rooms >= goal && !this.roomGoalsHit.has(goal)) {
+        this.roomGoalsHit.add(goal);
+        console.log(`[goal] ${goal} rooms are open`);
       }
     }
   }
