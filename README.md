@@ -3,8 +3,19 @@
 Standalone FastAPI service for identifying music clips and returning pixel-ready
 cover art. This repository root is the Belmo service root; set `API_TOKEN` in
 Belmo's secret environment settings. Cloudflare terminates HTTPS on port 443;
-forward requests to the container's `PORT` (default `8000`). The app listens on
+forward requests to the service's `PORT` (default `8000`). The app listens on
 `0.0.0.0`.
+
+## Belmo deployment
+
+For plans that do not support custom Dockerfiles, select the **Python** build
+pack (not Django) with the repository root as the base directory. The checked-in
+Nixpacks configuration pins Python 3.12, installs `ffmpeg`, installs
+`requirements.txt`, and starts Uvicorn. Leave custom build and start commands
+unset so the buildpack uses that configuration. Set `API_TOKEN` as a secret
+environment variable; do not set `ALLOW_UNAUTH=1` in deployment.
+
+The Dockerfile is also kept for plans that support custom Dockerfiles.
 
 ## Configuration
 
