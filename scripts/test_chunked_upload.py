@@ -2,16 +2,17 @@
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import math
 import os
+import ssl
 import struct
 import sys
 import time
 import uuid
 from pathlib import Path
-
-import httpx
+from urllib.parse import urlencode, urlsplit
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -91,6 +92,45 @@ def _default_output(response: str) -> Path:
     return Path(f"chunked-response.{extension}")
 
 
+def _post_chunk(
+    endpoint: str,
+    params: dict[str, str],
+    body: bytes,
+    token: str,
+) -> tuple[int, bytes]:
+    parsed = urlsplit(endpoint)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("--url must be an absolute http:// or https:// URL")
+
+    path = parsed.path or "/"
+    query = urlencode(params)
+    if parsed.query:
+        query = f"{parsed.query}&{query}"
+    if query:
+        path = f"{path}?{query}"
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Connection": "close",
+        "Content-Type": "application/octet-stream",
+        "Content-Length": str(len(body)),
+    }
+
+    connection_type = (
+        http.client.HTTPSConnection if parsed.scheme == "https"
+        else http.client.HTTPConnection
+    )
+    kwargs = {"timeout": 60.0}
+    if parsed.scheme == "https":
+        kwargs["context"] = ssl.create_default_context()
+    connection = connection_type(parsed.hostname, parsed.port, **kwargs)
+    try:
+        connection.request("POST", path, body=body, headers=headers)
+        response = connection.getresponse()
+        return response.status, response.read()
+    finally:
+        connection.close()
+
+
 def _summary(response: bytes, mode: str, grid: int) -> str:
     if mode == "json":
         metadata = json.loads(response.decode("utf-8"))
@@ -132,7 +172,7 @@ def main() -> int:
         else f"{base_url}/identify/chunk"
     )
     session_id = uuid.uuid4().hex
-    response: httpx.Response | None = None
+    response_body: bytes | None = None
 
     for seq, (chunk, samples) in enumerate(chunks):
         is_final = seq == len(chunks) - 1
@@ -149,32 +189,29 @@ def main() -> int:
         if is_final:
             params["total"] = str(len(chunks))
         started = time.perf_counter()
-        with httpx.Client(timeout=60.0) as client:
-            response = client.post(
-                endpoint,
-                params=params,
-                content=chunk,
-                headers={
-                    "Authorization": f"Bearer {args.token}",
-                    "Connection": "close",
-                },
+        try:
+            status_code, response_body = _post_chunk(
+                endpoint, params, chunk, args.token
             )
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            print(f"chunk {seq + 1}/{len(chunks)}: request failed: {exc}", file=sys.stderr)
+            return 1
         elapsed = time.perf_counter() - started
         print(
-            f"chunk {seq + 1}/{len(chunks)}: HTTP {response.status_code}, "
+            f"chunk {seq + 1}/{len(chunks)}: HTTP {status_code}, "
             f"{len(chunk)} bytes, {elapsed:.3f}s"
         )
-        if response.status_code != 200:
-            print(response.text, file=sys.stderr)
+        if status_code != 200:
+            print(response_body.decode("utf-8", errors="replace"), file=sys.stderr)
             return 1
         if not is_final and args.delay:
             time.sleep(args.delay)
 
-    assert response is not None
+    assert response_body is not None
     output_path = args.output or _default_output(args.response)
-    output_path.write_bytes(response.content)
+    output_path.write_bytes(response_body)
     print(f"saved final response to {output_path}")
-    print(_summary(response.content, args.response, args.grid))
+    print(_summary(response_body, args.response, args.grid))
     return 0
 
 
