@@ -28,6 +28,9 @@ class Settings:
     rate_limit_per_min: int = 12
     default_grid: int = 48
     cover_cache_ttl_seconds: int = 3600
+    max_chunk_bytes: int = 24_576
+    chunk_session_ttl_seconds: int = 60
+    max_active_sessions: int = 16
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -44,4 +47,9 @@ class Settings:
             rate_limit_per_min=_read_int("RATE_LIMIT_PER_MIN", 12, 1),
             default_grid=default_grid,
             cover_cache_ttl_seconds=_read_int("COVER_CACHE_TTL_SECONDS", 3600, 1),
+            max_chunk_bytes=_read_int("MAX_CHUNK_BYTES", 24_576, 4),
+            chunk_session_ttl_seconds=_read_int(
+                "CHUNK_SESSION_TTL_SECONDS", 60, 1
+            ),
+            max_active_sessions=_read_int("MAX_ACTIVE_SESSIONS", 16, 1),
         )

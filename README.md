@@ -29,6 +29,9 @@ The Dockerfile is also kept for plans that support custom Dockerfiles.
 | `RATE_LIMIT_PER_MIN` | `12` | Maximum identify requests per minute per service instance |
 | `DEFAULT_GRID` | `48` | Default pixel grid; must be a supported grid size |
 | `COVER_CACHE_TTL_SECONDS` | `3600` | Processed cover cache lifetime |
+| `MAX_CHUNK_BYTES` | `24576` | Maximum streamed `/identify/chunk` request size |
+| `CHUNK_SESSION_TTL_SECONDS` | `60` | Idle chunk-session lifetime |
+| `MAX_ACTIVE_SESSIONS` | `16` | Maximum in-memory chunk sessions |
 
 `GET /health` is public and makes no network or dependency calls. All other
 routes require `Authorization: Bearer <API_TOKEN>`.
@@ -42,6 +45,14 @@ routes require `Authorization: Bearer <API_TOKEN>`.
   16 kHz and wraps it as WAV in memory; `format=auto` passes a WAV, MP3, M4A, or
   OGG container to ShazamIO. Grid choices are `24,32,40,48,60,80,120,240`.
   Saturation and contrast are clamped to `0.5..2.0`.
+- `POST /identify/chunk`: protected, bounded in-memory upload sessions with
+  codecs `ima_adpcm`, `pcm16`, and `mulaw`. Send `session`, `seq`, and
+  `sampleRate`; mark the last request with `final=1` and `total`. For IMA ADPCM,
+  each chunk starts with a little-endian `<hBB` predictor/index/reserved header,
+  followed by low-nibble-first Intel/DVI IMA ADPCM. Pass `samples` to trim an
+  encoder's padded final nibble. Retries overwrite the same sequence number.
+  Chunk uploads close the connection after each response; only finalization
+  consumes the recognition rate limit.
 
 `response=json` returns track metadata and theme only. `response=png` returns a
 240x320 preview (240x240 nearest-neighbor pixel cover plus an 80px theme bar).
@@ -90,3 +101,12 @@ environment:
 ```sh
 python scripts/test_shazam.py path/to/clip.wav
 ```
+
+Verify chunked uploads over fresh HTTP connections with:
+
+```sh
+python scripts/test_chunked_upload.py --url https://your-service.example \
+  --input clip.pcm
+```
+
+Set `API_TOKEN` in the environment or pass `--token` locally.
