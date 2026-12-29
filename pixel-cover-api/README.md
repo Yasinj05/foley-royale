@@ -1,0 +1,79 @@
+# Pixel Cover API
+
+Standalone FastAPI service for identifying music clips and returning pixel-ready
+cover art. Deploy this directory as its own Belmo service; put `API_TOKEN` in
+Belmo's secret environment settings. Cloudflare terminates HTTPS on port 443;
+forward requests to the container's `PORT` (default `8000`). The app listens on
+`0.0.0.0`.
+
+## Configuration
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `PORT` | `8000` | HTTP port inside the container |
+| `API_TOKEN` | empty | Required for protected routes; requests fail closed if unset |
+| `ALLOW_UNAUTH` | `0` | Set to exactly `1` only for local testing |
+| `SHAZAM_PROXY` | empty | Optional HTTP/SOCKS proxy passed to ShazamIO |
+| `MAX_AUDIO_BYTES` | `1048576` | Maximum streamed audio request size |
+| `RATE_LIMIT_PER_MIN` | `12` | Maximum identify requests per minute per service instance |
+| `DEFAULT_GRID` | `48` | Default pixel grid; must be a supported grid size |
+| `COVER_CACHE_TTL_SECONDS` | `3600` | Processed cover cache lifetime |
+
+`GET /health` is public and makes no network or dependency calls. All other
+routes require `Authorization: Bearer <API_TOKEN>`.
+
+## Endpoints
+
+- `POST /debug/upload`: streams and counts a binary body without contacting
+  Shazam. It accepts chunked HTTP/1.1 bodies and enforces the audio size cap.
+- `POST /identify`: streams audio into memory up to the configured cap.
+  `format=pcm16` (default) accepts raw mono signed little-endian 16-bit PCM at
+  16 kHz and wraps it as WAV in memory; `format=auto` passes a WAV, MP3, M4A, or
+  OGG container to ShazamIO. Grid choices are `24,32,40,48,60,80,120,240`.
+  Saturation and contrast are clamped to `0.5..2.0`.
+
+`response=json` returns track metadata and theme only. `response=png` returns a
+240x320 preview (240x240 nearest-neighbor pixel cover plus an 80px theme bar).
+The default `response=binary` returns the following frame:
+
+| Offset | Size | Meaning |
+| --- | --- | --- |
+| `0` | 4 bytes | ASCII magic `PXCV` |
+| `4` | 1 byte | Format version `0x01` |
+| `5` | 4 bytes | UTF-8 metadata byte length `N`, unsigned big-endian |
+| `9` | `N` bytes | UTF-8 JSON metadata |
+| `9 + N` | `pixelBytes` | Row-major RGB565 pixels |
+
+The JSON metadata includes `ok`, `trackId`, `title`, `artist`, `coverUrl`,
+`grid`, `encoding` (`rgb565be`), `pixelBytes`, `theme`, and `processingMs`.
+Each RGB565 pixel is two **big-endian** bytes (high byte first), suitable for
+ST7789/TFT_eSPI; total pixel bytes are exactly `grid * grid * 2`.
+
+## Local run and tests
+
+```sh
+python3.12 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements-dev.txt
+# Use a private local token, or set ALLOW_UNAUTH=1 only for local testing.
+export API_TOKEN='replace-with-a-local-test-token'
+uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}"
+```
+
+In another terminal:
+
+```sh
+cd pixel-cover-api
+source .venv/bin/activate
+pytest
+```
+
+Non-PCM recognition requires `ffmpeg`; the Docker image installs it. Build the
+standalone image with `docker build -t pixel-cover-api .` from this directory.
+
+The CLI can check ShazamIO connectivity from the running container or its
+environment:
+
+```sh
+python scripts/test_shazam.py path/to/clip.wav
+```
