@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import re
+import secrets
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -42,6 +43,9 @@ MIN_AUDIO_BYTES = 1024
 SHAZAM_TIMEOUT_SECONDS = 20
 MAX_CHUNK_SEQUENCE = 128
 CHUNK_SESSION_PATTERN = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+RESULT_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+RESULT_PAGE_BYTES = 12_288
+AUTO_PAGE_THRESHOLD_BYTES = 24_576
 logger = logging.getLogger(__name__)
 
 
@@ -95,6 +99,60 @@ class ChunkSessionStore:
 
     def __len__(self) -> int:
         return len(self._sessions)
+
+
+@dataclass(frozen=True)
+class PendingResult:
+    payload: bytes
+    content_type: str
+    created_at: float
+    expires_at: float
+
+
+class PendingResultStore:
+    def __init__(
+        self,
+        ttl_seconds: int,
+        max_results: int,
+        clock=time.monotonic,
+    ) -> None:
+        self.ttl_seconds = ttl_seconds
+        self.max_results = max_results
+        self._clock = clock
+        self._results: dict[str, PendingResult] = {}
+
+    def prune(self) -> None:
+        now = self._clock()
+        expired = [
+            result_id
+            for result_id, result in self._results.items()
+            if result.expires_at <= now
+        ]
+        for result_id in expired:
+            del self._results[result_id]
+
+    def put(self, payload: bytes, content_type: str) -> str | None:
+        self.prune()
+        if len(self._results) >= self.max_results:
+            return None
+        now = self._clock()
+        result_id = secrets.token_urlsafe(16)
+        while result_id in self._results:
+            result_id = secrets.token_urlsafe(16)
+        self._results[result_id] = PendingResult(
+            payload=payload,
+            content_type=content_type,
+            created_at=now,
+            expires_at=now + self.ttl_seconds,
+        )
+        return result_id
+
+    def get(self, result_id: str) -> PendingResult | None:
+        self.prune()
+        return self._results.get(result_id)
+
+    def __len__(self) -> int:
+        return len(self._results)
 
 
 class SlidingWindowLimiter:
@@ -455,9 +513,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.settings.rate_limit_per_min
     )
     app.state.chunk_rate_limiter = SlidingWindowLimiter(120)
+    app.state.result_rate_limiter = SlidingWindowLimiter(120)
     app.state.chunk_sessions = ChunkSessionStore(
         app.state.settings.chunk_session_ttl_seconds,
         app.state.settings.max_active_sessions,
+    )
+    app.state.pending_results = PendingResultStore(
+        app.state.settings.result_ttl_seconds,
+        app.state.settings.max_pending_results,
     )
 
     @app.get("/health")
@@ -578,6 +641,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response_mode = params.get("response", "binary").lower()
         if response_mode not in {"binary", "json", "png"}:
             return _error(400, "invalid_response", headers=headers)
+        delivery = params.get("delivery", "inline").lower()
+        if delivery not in {"inline", "paged", "auto"}:
+            return _error(400, "invalid_delivery", headers=headers)
         try:
             grid = _parse_grid(
                 params.get("grid"), request.app.state.settings.default_grid
@@ -669,8 +735,78 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response_mode,
             time.monotonic(),
         )
+        if response.status_code == 200:
+            payload = response.body
+            content_type = response.headers.get(
+                "content-type", "application/octet-stream"
+            )
+            should_page = delivery == "paged" or (
+                delivery == "auto"
+                and len(payload) > AUTO_PAGE_THRESHOLD_BYTES
+            )
+            if should_page:
+                if len(payload) > request.app.state.settings.max_result_bytes:
+                    return _error(413, "result_too_large", headers=headers)
+                result_id = request.app.state.pending_results.put(
+                    payload, content_type
+                )
+                if result_id is None:
+                    return _error(503, "too_many_pending_results", headers=headers)
+                return JSONResponse(
+                    {
+                        "ok": True,
+                        "mode": "paged",
+                        "resultId": result_id,
+                        "totalBytes": len(payload),
+                        "contentType": content_type,
+                        "chunkBytes": RESULT_PAGE_BYTES,
+                        "expiresIn": request.app.state.pending_results.ttl_seconds,
+                    },
+                    headers=headers,
+                )
         response.headers["Connection"] = "close"
         return response
+
+    @app.get("/identify/result")
+    async def identify_result(
+        request: Request, _: None = Depends(require_auth)
+    ) -> Response:
+        headers = {"Connection": "close"}
+        params = request.query_params
+        result_id = params.get("id", "")
+        if not RESULT_ID_PATTERN.fullmatch(result_id):
+            return _error(400, "invalid_result_id", headers=headers)
+        try:
+            offset = int(params["offset"])
+            limit = int(params.get("limit", str(RESULT_PAGE_BYTES)))
+        except (KeyError, ValueError):
+            return _error(400, "invalid_result_params", headers=headers)
+        if offset < 0:
+            return _error(400, "invalid_offset", headers=headers)
+        if not 1 <= limit <= request.app.state.settings.max_result_chunk_bytes:
+            return _error(400, "invalid_limit", headers=headers)
+        if not request.app.state.result_rate_limiter.allow():
+            return _error(429, "result_rate_limited", headers=headers)
+
+        result = request.app.state.pending_results.get(result_id)
+        if result is None:
+            return _error(404, "result_not_found", headers=headers)
+        total_bytes = len(result.payload)
+        if offset >= total_bytes:
+            return _error(400, "invalid_offset", headers=headers)
+        chunk = result.payload[offset : offset + limit]
+        return Response(
+            chunk,
+            media_type="application/octet-stream",
+            headers={
+                **headers,
+                "X-Total-Bytes": str(total_bytes),
+                "X-Offset": str(offset),
+                "X-Bytes": str(len(chunk)),
+                "X-Done": "1" if offset + len(chunk) >= total_bytes else "0",
+                "X-Original-Content-Type": result.content_type,
+            },
+        )
 
     return app
 

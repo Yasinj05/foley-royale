@@ -1,0 +1,1182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Pixel Cover · Hardware Lab</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #090b10;
+      --panel: #11151d;
+      --panel-2: #171d28;
+      --line: #262e3b;
+      --muted: #8e9aab;
+      --text: #e8edf5;
+      --mint: #73f5c5;
+      --accent: #ff6b7d;
+      --secondary: #69a8ff;
+      --lcd-filter: brightness(1.13) contrast(1.04);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--text);
+      background:
+        radial-gradient(ellipse at 18% 0%, #14202c 0, transparent 38rem),
+        radial-gradient(ellipse at 88% 18%, #17162a 0, transparent 34rem),
+        var(--bg);
+      font: 14px/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    button, input, select { font: inherit; }
+    button, select, input[type="number"] {
+      color: var(--text);
+      background: #171c26;
+      border: 1px solid #303a49;
+      border-radius: 7px;
+    }
+    button { cursor: pointer; transition: border-color .15s, transform .15s, background .15s; }
+    button:hover { border-color: #64758c; background: #202938; }
+    button:active { transform: translateY(1px); }
+    button:disabled { cursor: not-allowed; opacity: .48; }
+    select, input[type="number"] { width: 100%; padding: 8px 9px; outline: none; }
+    input[type="file"] { display: none; }
+    .shell { max-width: 1440px; margin: auto; padding: 28px clamp(16px, 3vw, 42px) 36px; }
+    header {
+      display: flex; align-items: flex-start; justify-content: space-between;
+      gap: 20px; margin-bottom: 24px;
+    }
+    .eyebrow { color: var(--mint); font-size: 11px; letter-spacing: .16em; text-transform: uppercase; }
+    h1 { margin: 5px 0 0; font: 600 clamp(24px, 4vw, 36px)/1.1 system-ui, sans-serif; letter-spacing: -.04em; }
+    .head-meta { text-align: right; color: var(--muted); font-size: 11px; }
+    .head-meta b { color: var(--mint); font-weight: 500; }
+    .layout { display: grid; grid-template-columns: minmax(300px, 390px) minmax(420px, 1fr); gap: 22px; align-items: start; }
+    .panel {
+      background: linear-gradient(145deg, rgba(22,27,37,.96), rgba(14,18,25,.96));
+      border: 1px solid var(--line); border-radius: 13px;
+      box-shadow: 0 18px 50px #0005;
+    }
+    .panel-title {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 15px 17px; border-bottom: 1px solid var(--line);
+      text-transform: uppercase; letter-spacing: .12em; font-size: 10px; color: #a7b3c2;
+    }
+    .hardware { padding: 22px; display: flex; flex-direction: column; align-items: center; }
+    .device {
+      position: relative; width: min(100%, 340px); padding: 17px 17px 16px;
+      border-radius: 27px; background: linear-gradient(145deg, #343a44, #161a20 45%, #272c35);
+      box-shadow: 0 24px 55px #0009, inset 0 1px 1px #ffffff18, inset 0 -2px 3px #000a;
+      isolation: isolate;
+    }
+    .device::before {
+      content: ""; position: absolute; z-index: -1; inset: -23px; border-radius: 40px;
+      background: radial-gradient(ellipse, color-mix(in srgb, var(--accent) 25%, transparent), transparent 68%);
+      filter: blur(20px); opacity: .55; transition: background .6s, opacity .3s;
+    }
+    .device.ring-on::after {
+      content: ""; position: absolute; z-index: -1; inset: -7px; border-radius: 33px;
+      border: 2px solid color-mix(in srgb, var(--accent) 62%, var(--secondary));
+      box-shadow: 0 0 14px var(--accent), 0 0 32px color-mix(in srgb, var(--secondary) 60%, transparent);
+      opacity: .72; pointer-events: none;
+      transition: border-color .6s, box-shadow .6s, opacity .3s;
+    }
+    .device.pulse::before, .device.pulse::after { animation: breathe 1.2s ease-in-out infinite alternate; }
+    @keyframes breathe { from { opacity: .35; filter: blur(17px); } to { opacity: .9; filter: blur(24px); } }
+    .brand { display: flex; justify-content: space-between; align-items: center; margin: 0 2px 12px; color: #9fa7b2; font-size: 9px; letter-spacing: .14em; }
+    .brand-mark { color: #d7dbe2; font-weight: 700; }
+    .screen-frame {
+      padding: 7px; border-radius: 11px; background: #080a0c;
+      box-shadow: inset 0 1px 5px #000, 0 1px 0 #ffffff17;
+    }
+    #lcd {
+      display: block; width: 100%; height: auto; aspect-ratio: 1 / 1.333;
+      image-rendering: pixelated; background: #050608; border-radius: 4px;
+      filter: var(--lcd-filter); transition: filter .2s;
+    }
+    #lcd.square { aspect-ratio: 1; }
+    .screen-profile { display: flex; justify-content: space-between; margin: 9px 3px 0; font-size: 9px; color: #79828d; }
+    .button-row { display: flex; justify-content: center; margin-top: 16px; }
+    .hardware-button {
+      width: 65px; height: 27px; border-radius: 50px; border: 1px solid #48505c;
+      background: linear-gradient(#3c424c, #1d222a); box-shadow: inset 0 2px 3px #ffffff12, 0 3px 3px #0009;
+      color: #c4cbd4; font-size: 9px; letter-spacing: .1em;
+    }
+    .hardware-button.active { color: var(--mint); box-shadow: 0 0 16px #73f5c544, inset 0 1px 3px #fff2; }
+    .hardware-caption { margin-top: 10px; color: #687281; font-size: 9px; letter-spacing: .1em; }
+    .quick-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; max-width: 340px; margin-top: 22px; }
+    .field { min-width: 0; }
+    .field[hidden] { display: none; }
+    .field label, .control-label {
+      display: block; margin: 0 0 6px; color: var(--muted);
+      text-transform: uppercase; letter-spacing: .09em; font-size: 9px;
+    }
+    .toggle-line { display: flex; align-items: center; gap: 9px; min-height: 37px; color: #b7c1ce; font-size: 10px; }
+    .toggle-line input { accent-color: var(--mint); }
+    .animation-controls { display: flex; gap: 6px; align-items: end; }
+    .animation-controls select { min-width: 0; }
+    .replay-button { padding: 8px 9px; white-space: nowrap; font-size: 9px; }
+    .right-column { display: grid; gap: 18px; }
+    .controls-grid { padding: 16px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; }
+    .source-row { grid-column: 1 / -1; display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
+    .source-button { padding: 9px 12px; font-size: 11px; }
+    .source-button.primary { background: #183229; border-color: #32644e; color: var(--mint); }
+    .file-name { flex: 1; min-width: 100px; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
+    .drop-zone {
+      border: 1px dashed #3b4656; border-radius: 7px; padding: 10px 12px;
+      color: #8e9aab; text-align: center; font-size: 10px; transition: .15s;
+    }
+    .drop-zone.drag { border-color: var(--mint); color: var(--mint); background: #73f5c510; }
+    .subsection { grid-column: 1 / -1; margin: 2px 0 -5px; padding-top: 12px; border-top: 1px solid var(--line); color: #7e8a9a; text-transform: uppercase; letter-spacing: .13em; font-size: 9px; }
+    .checks { display: flex; align-items: center; gap: 12px; min-height: 35px; font-size: 10px; color: #b4bfce; }
+    .checks input { accent-color: var(--mint); }
+    .token-status { grid-column: 1/-1; color: #748093; font-size: 10px; }
+    .token-status b { font-weight: 500; }
+    .token-status .yes { color: var(--mint); }
+    .token-status .no { color: #ffb36b; }
+    .telemetry { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(270px, .85fr); }
+    .telemetry section { min-width: 0; padding: 15px 16px; }
+    .telemetry section + section { border-left: 1px solid var(--line); }
+    .section-heading { display: flex; justify-content: space-between; color: #8995a6; font-size: 9px; text-transform: uppercase; letter-spacing: .13em; margin-bottom: 12px; }
+    .state-row { display: flex; align-items: center; gap: 8px; }
+    .state-pill { border: 1px solid #343e4c; background: #171d26; padding: 4px 8px; border-radius: 20px; color: #aab4c1; font-size: 9px; letter-spacing: .08em; }
+    .state-pill[data-state="LISTENING"], .state-pill[data-state="IDENTIFYING"] { color: var(--mint); border-color: #35634f; }
+    .state-pill[data-state="DISPLAY"] { color: #85b8ff; border-color: #3c587a; }
+    .state-pill[data-state="ERROR"] { color: #ff8585; border-color: #744141; }
+    .timer { color: #748093; font-size: 10px; margin-left: auto; }
+    .buffer-line { margin: 12px 0; display: flex; justify-content: space-between; color: #8490a0; font-size: 9px; }
+    .buffer-track { height: 5px; background: #242b36; border-radius: 8px; overflow: hidden; }
+    .buffer-fill { height: 100%; width: 0; background: linear-gradient(90deg, #60d9b2, #d6ed83); transition: width .15s; }
+    .timeline { max-height: 225px; overflow: auto; margin-top: 12px; }
+    .chunk-row { display: grid; grid-template-columns: 35px 1fr 52px 44px; gap: 6px; align-items: center; padding: 6px 2px; border-bottom: 1px solid #202631; color: #8e9aab; font-size: 9px; }
+    .chunk-row .good { color: var(--mint); }
+    .chunk-row .retry { color: #ffc274; }
+    .chunk-row .bad { color: #ff7777; }
+    .empty { color: #647184; font-size: 10px; padding: 14px 0; }
+    .track-title { font: 600 18px/1.25 system-ui, sans-serif; letter-spacing: -.025em; overflow-wrap: anywhere; }
+    .track-artist { margin-top: 3px; color: #9aa6b5; font-size: 11px; overflow-wrap: anywhere; }
+    .track-id { margin-top: 8px; color: #667487; font-size: 9px; overflow-wrap: anywhere; }
+    .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin: 14px 0; }
+    .stat { border: 1px solid #252d39; background: #11161e; padding: 8px; border-radius: 6px; }
+    .stat span { display: block; color: #778496; text-transform: uppercase; letter-spacing: .1em; font-size: 8px; }
+    .stat b { display: block; margin-top: 4px; color: #d8e0e9; font-size: 10px; font-weight: 500; }
+    .swatches { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 11px; }
+    .swatch { display: flex; align-items: center; gap: 5px; padding: 4px 6px; border: 1px solid #28313d; border-radius: 5px; color: #8995a5; font-size: 8px; }
+    .swatch i { width: 13px; height: 13px; border-radius: 3px; border: 1px solid #ffffff20; }
+    .status-note { min-height: 16px; margin-top: 10px; color: #8995a5; font-size: 9px; }
+    .status-note.error { color: #ff8c8c; }
+    footer { display: flex; justify-content: space-between; gap: 12px; margin-top: 18px; color: #5e6876; font-size: 9px; }
+    @media (max-width: 950px) {
+      .layout { grid-template-columns: minmax(280px, 340px) minmax(370px, 1fr); gap: 14px; }
+      .controls-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .telemetry { grid-template-columns: 1fr; }
+      .telemetry section + section { border-left: 0; border-top: 1px solid var(--line); }
+    }
+    @media (max-width: 720px) {
+      .shell { padding: 20px 13px 28px; }
+      header { margin-bottom: 17px; }
+      .head-meta { max-width: 125px; }
+      .layout { grid-template-columns: 1fr; }
+      .hardware { padding: 17px; }
+      .device { width: min(100%, 320px); }
+      .quick-controls { max-width: 320px; }
+      .right-column { gap: 13px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <div>
+        <div class="eyebrow">Local bench · hardware link</div>
+        <h1>Pixel Cover Lab</h1>
+      </div>
+      <div class="head-meta">SIMULATOR <b>● ONLINE</b><br>ESP32 → TLS → PXCV</div>
+    </header>
+
+    <div class="layout">
+      <section class="panel hardware-panel">
+        <div class="panel-title"><span>Virtual hardware</span><span>REV 1.4</span></div>
+        <div class="hardware">
+          <div class="device" id="device">
+            <div class="brand"><span class="brand-mark">PIXEL / 01</span><span id="screen-type">ST7789</span></div>
+            <div class="screen-frame">            <canvas id="lcd" class="portrait" width="240" height="320"></canvas></div>
+            <div class="screen-profile"><span id="screen-res">240 × 320</span><span id="screen-state">BOOT</span></div>
+            <div class="button-row"><button id="hardware-button" class="hardware-button" type="button">PUSH</button></div>
+            <div class="hardware-caption">CAPTURE / CANCEL</div>
+          </div>
+          <div class="quick-controls">
+            <div class="field">
+              <label for="profile">Display profile</label>
+              <select id="profile"><option value="portrait">240×320 · Portrait</option><option value="square">240×240 · Square</option></select>
+            </div>
+            <div class="field" id="square-layout-field" hidden>
+              <label for="square-layout">Square layout</label>
+              <select id="square-layout">
+                <option value="overlay" selected>Overlay Gradient</option>
+                <option value="framed">Framed 192 + Bar 48</option>
+                <option value="auto-hide">Auto-Hide Overlay</option>
+                <option value="cover-only">Cover Only</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="scale">Virtual scale</label>
+              <select id="scale"><option value="1">1×</option><option value="2" selected>2×</option><option value="3">3×</option></select>
+            </div>
+            <div class="field">
+              <label for="animation">Cover reveal</label>
+              <div class="animation-controls">
+                <select id="animation">
+                  <option value="pixel-dissolve" selected>Pixel Dissolve</option>
+                  <option value="block-sharpen">Block Sharpen</option>
+                  <option value="scanline">Scanline Wipe</option>
+                  <option value="cross-fade">Cross-Fade</option>
+                  <option value="instant">Instant</option>
+                </select>
+                <button id="replay-reveal" class="replay-button" type="button" disabled>Replay</button>
+              </div>
+            </div>
+            <label class="toggle-line"><input id="backlight" type="checkbox" checked> LCD backlight / gamma</label>
+            <label class="toggle-line"><input id="led-ring" type="checkbox" checked> WS2812B rear halo</label>
+          </div>
+        </div>
+      </section>
+
+      <div class="right-column">
+        <section class="panel">
+          <div class="panel-title"><span>Capture & transport</span><span>HTTP/1.1 · CLOSE</span></div>
+          <div class="controls-grid">
+            <div class="source-row">
+              <button id="mic-button" class="source-button primary" type="button">◉ Live microphone</button>
+              <button id="file-button" class="source-button" type="button">Load audio file</button>
+              <button id="run-file" class="source-button" type="button" hidden>▶ Run file</button>
+              <input id="audio-file" type="file" accept=".mp3,.wav,.m4a,.pcm,audio/*">
+              <span id="file-name" class="file-name">No file selected</span>
+            </div>
+            <div id="drop-zone" class="drop-zone source-row">Drop audio here · MP3 / WAV / M4A / raw PCM</div>
+            <div class="field"><label for="duration">Capture duration</label><select id="duration"><option value="8">8 seconds</option><option value="10">10 seconds</option><option value="12" selected>12 seconds</option></select></div>
+            <div class="field">
+              <label for="grid">Pixel grid</label>
+              <select id="grid">
+                <option value="24">24 (10px)</option>
+                <option value="32">32 (7.5px)</option>
+                <option value="40">40 (6px)</option>
+                <option value="48" selected>48 (5px)</option>
+                <option value="60">60 (4px)</option>
+                <option value="80">80 (3px)</option>
+                <option value="120">120 (2px)</option>
+                <option value="240">240 (1px native)</option>
+              </select>
+            </div>
+            <div class="field"><label for="codec">Upload codec</label><select id="codec"><option value="mulaw" selected>8-bit μ-law</option><option value="pcm16">PCM16</option></select></div>
+            <div class="field"><label for="chunk-size">Chunk bytes</label><select id="chunk-size"><option>4096</option><option>8192</option><option selected>12288</option><option>16384</option><option>24576</option></select></div>
+            <div class="field"><label for="timeout">Chunk timeout</label><select id="timeout"><option value="2500">2.5 seconds</option><option value="4500" selected>4.5 seconds</option><option value="8000">8 seconds</option></select></div>
+            <div class="field"><label for="retries">Max retries</label><select id="retries"><option>0</option><option>1</option><option>2</option><option selected>3</option><option>5</option></select></div>
+            <div class="field"><label for="buffer-profile">Buffer profile</label><select id="buffer-profile"><option value="wroom" selected>ESP32-WROOM · 4</option><option value="psram">ESP32-S3 PSRAM · ∞</option></select></div>
+            <div class="field"><label for="network">Network preset</label><select id="network"><option value="home">Home Wi-Fi</option><option value="chaos">Mobile Hotspot Chaos</option><option value="custom">Custom</option></select></div>
+            <div class="field"><label for="custom-delay">Custom delay · ms</label><input id="custom-delay" type="number" min="0" max="12000" value="0"></div>
+            <div class="field"><label for="custom-fail">Custom fail rate · %</label><input id="custom-fail" type="number" min="0" max="100" value="0"></div>
+            <div class="checks"><label><input id="drop-once" type="checkbox"> Drop one chunk once</label></div>
+            <div class="subsection">Simulation target</div>
+            <div class="token-status" id="token-status">Checking local bridge configuration…</div>
+          </div>
+        </section>
+
+        <section class="panel telemetry">
+          <section>
+            <div class="section-heading"><span>Link telemetry</span><span id="elapsed">00:00.0</span></div>
+            <div class="state-row"><span id="state" class="state-pill" data-state="IDLE">IDLE</span><span id="state-message" class="timer">Ready to capture</span></div>
+            <div class="buffer-line"><span>Ring buffer occupancy</span><span id="buffer-count">0 / 4</span></div>
+            <div class="buffer-track"><div id="buffer-fill" class="buffer-fill"></div></div>
+            <div id="timeline" class="timeline"><div class="empty">Chunk events appear here.</div></div>
+            <div id="status-note" class="status-note">Choose a source, then press the virtual button.</div>
+          </section>
+          <section>
+            <div class="section-heading"><span>Decoded frame</span><span id="frame-size">— bytes</span></div>
+            <div id="track-title" class="track-title">Waiting for cover…</div>
+            <div id="track-artist" class="track-artist">No track identified</div>
+            <div id="track-id" class="track-id">trackId —</div>
+            <div class="stats">
+              <div class="stat"><span>Cover source</span><b id="cover-source">—</b></div>
+              <div class="stat"><span>Unique RGB565</span><b id="unique-colors">—</b></div>
+            </div>
+            <div id="swatches" class="swatches"></div>
+          </section>
+        </section>
+      </div>
+    </div>
+    <footer><span>LOCAL BRIDGE ONLY · TOKEN NEVER ENTERS THE BROWSER</span><span>PXCV v1 · RGB565 BIG-ENDIAN</span></footer>
+  </main>
+
+  <script>
+    "use strict";
+    const $ = (id) => document.getElementById(id);
+    const canvas = $("lcd");
+    const ctx = canvas.getContext("2d", { alpha: false });
+    const device = $("device");
+    let targetUrl = "";
+    let selectedFile = null;
+    let activeSource = "mic";
+    let running = false;
+    let stopRequested = false;
+    let audioContext = null;
+    let mediaStream = null;
+    let processor = null;
+    let startedAt = 0;
+    let elapsedTimer = 0;
+    let currentSession = "";
+    let recentTheme = { accent: "#ff6b7d", secondary: "#69a8ff", bg: "#10141c", barBg: "#0a0d12", text: "#f4f4f6" };
+    let loadedFrame = null;
+    let revealFrame = 0;
+    let marqueeFrame = 0;
+    let autoHideTimer = 0;
+    let revealStartedAt = 0;
+    let autoOverlay = { from: 0, to: 0, startedAt: 0 };
+    let marqueeEpoch = 0;
+
+    const makeSplash = () => {
+      ctx.fillStyle = "#090d14"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#73f5c5"; ctx.font = "bold 12px monospace"; ctx.fillText("PIXEL / 01", 18, 30);
+      ctx.fillStyle = "#8592a4"; ctx.font = "9px monospace"; ctx.fillText("HARDWARE LINK READY", 18, 48);
+      ctx.fillStyle = "#202a38"; ctx.fillRect(18, 66, canvas.width - 36, 1);
+      ctx.fillStyle = "#c8d1dc"; ctx.font = "10px monospace"; ctx.fillText("WAITING FOR AUDIO", 18, 90);
+      ctx.fillStyle = "#526174"; ctx.font = "8px monospace"; ctx.fillText("PRESS PUSH TO START", 18, canvas.height - 19);
+    };
+
+    function setProfile() {
+      const square = $("profile").value === "square";
+      canvas.width = 240; canvas.height = square ? 240 : 320;
+      canvas.className = square ? "square" : "portrait";
+      $("screen-res").textContent = square ? "240 × 240" : "240 × 320";
+      $("screen-type").textContent = square ? "ST7789" : "ST7789 / ST7735";
+      $("square-layout-field").hidden = !square;
+      cancelVisualLoops();
+      if (loadedFrame) renderLoadedFrameImmediately(true);
+      else makeSplash();
+    }
+    function setScale() {
+      const scale = Number($("scale").value);
+      device.style.width = `${[76, 90, 100][scale - 1]}%`;
+    }
+    function setBacklight() {
+      canvas.style.filter = $("backlight").checked ? "brightness(1.13) contrast(1.04)" : "brightness(.78) contrast(.96)";
+    }
+    function setRing() {
+      device.classList.toggle("ring-on", $("led-ring").checked);
+    }
+    function setState(value, message = "") {
+      $("state").textContent = value;
+      $("state").dataset.state = value;
+      $("screen-state").textContent = value;
+      $("state-message").textContent = message;
+      device.classList.toggle("pulse", value === "LISTENING" || value === "IDENTIFYING");
+      document.documentElement.style.setProperty("--accent", recentTheme.accent || "#ff6b7d");
+      document.documentElement.style.setProperty("--secondary", recentTheme.secondary || "#69a8ff");
+    }
+    function setNote(text, error = false) {
+      $("status-note").textContent = text;
+      $("status-note").classList.toggle("error", error);
+    }
+    function updateElapsed() {
+      const seconds = (performance.now() - startedAt) / 1000;
+      $("elapsed").textContent = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(Math.floor(seconds % 60)).padStart(2, "0")}.${Math.floor((seconds % 1) * 10)}`;
+    }
+    function updateBuffer(count) {
+      const capacity = $("buffer-profile").value === "wroom" ? 4 : 16;
+      const ratio = count / capacity;
+      $("buffer-count").textContent = $("buffer-profile").value === "wroom" ? `${count} / 4` : `${count} / ∞`;
+      $("buffer-fill").style.width = `${Math.min(100, ratio * 100)}%`;
+      $("buffer-fill").style.background = ratio >= .75 ? "linear-gradient(90deg,#ffb56d,#ff6d74)" : "";
+    }
+    function clearTimeline() {
+      $("timeline").replaceChildren();
+    }
+    function timelineRow(seq, bytes) {
+      const row = document.createElement("div");
+      row.className = "chunk-row";
+      row.innerHTML = `<span>SEQ ${seq}</span><span class="state-text">QUEUED · ${bytes} B</span><span class="time">—</span><span class="attempt">0/${Number($("retries").value) + 1}</span>`;
+      $("timeline").prepend(row);
+      return row;
+    }
+    function addSwatches(theme) {
+      $("swatches").replaceChildren();
+      for (const key of ["bg", "barBg", "accent", "secondary", "text"]) {
+        const color = theme?.[key];
+        if (!/^#[0-9a-f]{6}$/i.test(color || "")) continue;
+        const node = document.createElement("span");
+        node.className = "swatch";
+        const chip = document.createElement("i");
+        chip.style.background = color;
+        node.append(chip, document.createTextNode(`${key} ${color}`));
+        $("swatches").append(node);
+      }
+    }
+    function cancelVisualLoops() {
+      if (revealFrame) cancelAnimationFrame(revealFrame);
+      if (marqueeFrame) cancelAnimationFrame(marqueeFrame);
+      if (autoHideTimer) clearTimeout(autoHideTimer);
+      revealFrame = 0;
+      marqueeFrame = 0;
+      autoHideTimer = 0;
+      autoOverlay = { from: 0, to: 0, startedAt: 0 };
+      marqueeEpoch = performance.now();
+    }
+
+    function coverRect() {
+      if (canvas.height > 240) return { x: 0, y: 0, width: 240, height: 240 };
+      if ($("square-layout").value === "framed") {
+        return { x: 24, y: 0, width: 192, height: 192 };
+      }
+      return { x: 0, y: 0, width: 240, height: 240 };
+    }
+
+    function colorRgba(value, alpha) {
+      const match = /^#([0-9a-f]{6})$/i.exec(value || "");
+      if (!match) return `rgba(16,16,16,${alpha})`;
+      const color = Number.parseInt(match[1], 16);
+      return `rgba(${color >> 16},${(color >> 8) & 255},${color & 255},${alpha})`;
+    }
+
+    function easeProgress(value) {
+      const t = Math.max(0, Math.min(1, value));
+      return t * t * (3 - 2 * t);
+    }
+
+    function marqueeOffset(textWidth, availableWidth, time, speed = 26) {
+      const distance = Math.max(0, textWidth - availableWidth);
+      if (!distance) return 0;
+      const pause = 950;
+      const travel = distance / speed * 1000;
+      const cycle = pause * 2 + travel;
+      const phase = ((time - marqueeEpoch) % cycle + cycle) % cycle;
+      if (phase < pause) return 0;
+      if (phase < pause + travel) return -(phase - pause) / 1000 * speed;
+      if (phase < pause * 2 + travel) return -distance;
+      return -distance + (phase - pause * 2 - travel) / 1000 * speed;
+    }
+
+    function drawScrollingText(text, x, baseline, width, font, color, time) {
+      ctx.save();
+      ctx.font = font;
+      ctx.textBaseline = "alphabetic";
+      const textWidth = ctx.measureText(text).width;
+      const offset = marqueeOffset(textWidth, width, time);
+      ctx.beginPath();
+      ctx.rect(x, baseline - 18, width, 22);
+      ctx.clip();
+      ctx.fillStyle = color;
+      ctx.shadowColor = "#000";
+      ctx.shadowBlur = 3;
+      ctx.shadowOffsetY = 1;
+      ctx.fillText(text, x + offset, baseline);
+      ctx.restore();
+    }
+
+    function overlayProgress(time, revealing, startedAt, instant) {
+      if (!revealing || instant) return 1;
+      return easeProgress((time - startedAt - 105) / 245);
+    }
+
+    function autoOverlayProgress(time) {
+      if (!autoOverlay.startedAt) return 0;
+      const amount = easeProgress((time - autoOverlay.startedAt) / 260);
+      return autoOverlay.from + (autoOverlay.to - autoOverlay.from) * amount;
+    }
+
+    function drawOverlay(metadata, time, alpha, slide = 0) {
+      if (alpha <= 0 || $("square-layout").value === "cover-only" && canvas.height === 240) return;
+      const title = String(metadata.title || "UNKNOWN");
+      const artist = String(metadata.artist || "UNKNOWN ARTIST");
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      if (canvas.height > 240) {
+        const y = 240 + 8 * (1 - slide);
+        ctx.fillStyle = metadata.theme?.barBg || "#101010";
+        ctx.fillRect(0, y, 240, 80);
+        drawScrollingText(title, 12, y + 20, 216, "600 12px system-ui, sans-serif", metadata.theme?.text || "#f4f4f6", time);
+        drawScrollingText(artist, 12, y + 41, 216, "10px ui-monospace, monospace", metadata.theme?.accent || "#ff6b7d", time);
+        ctx.fillStyle = metadata.theme?.secondary || "#69a8ff";
+        ctx.font = "8px ui-monospace, monospace";
+        ctx.fillText(`${metadata.coverSource || "shazam"} · ${metadata.grid}×${metadata.grid}`, 12, y + 65);
+      } else if ($("square-layout").value === "framed") {
+        const y = 192 + 8 * (1 - slide);
+        ctx.fillStyle = metadata.theme?.barBg || "#101010";
+        ctx.fillRect(0, y, 240, 48);
+        drawScrollingText(title, 12, y + 20, 216, "600 12px system-ui, sans-serif", metadata.theme?.text || "#f4f4f6", time);
+        drawScrollingText(artist, 12, y + 39, 216, "9px ui-monospace, monospace", metadata.theme?.accent || "#ff6b7d", time);
+      } else {
+        const top = 182 + 8 * (1 - slide);
+        const gradient = ctx.createLinearGradient(0, top, 0, 240);
+        gradient.addColorStop(0, colorRgba(metadata.theme?.barBg, 0));
+        gradient.addColorStop(.24, colorRgba(metadata.theme?.barBg, .82));
+        gradient.addColorStop(1, colorRgba(metadata.theme?.barBg, .98));
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, top, 240, 240 - top);
+        drawScrollingText(title, 12, 216 + 8 * (1 - slide), 216, "600 13px system-ui, sans-serif", metadata.theme?.text || "#f4f4f6", time);
+        drawScrollingText(artist, 12, 235 + 8 * (1 - slide), 216, "10px ui-monospace, monospace", metadata.theme?.accent || "#ff6b7d", time);
+      }
+      ctx.restore();
+    }
+
+    function renderLoadedScene(time, revealContext = null) {
+      if (!loadedFrame) return;
+      const { metadata, pixelCanvas } = loadedFrame;
+      const rect = coverRect();
+      ctx.imageSmoothingEnabled = false;
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = metadata.theme?.bg || "#101010";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      if (revealContext) revealContext(rect, time);
+      else ctx.drawImage(pixelCanvas, 0, 0, loadedFrame.grid, loadedFrame.grid, rect.x, rect.y, rect.width, rect.height);
+
+      const squareLayout = $("square-layout").value;
+      if (canvas.height === 240 && squareLayout === "cover-only") return;
+      if (canvas.height === 240 && squareLayout === "auto-hide") {
+        drawOverlay(metadata, time, autoOverlayProgress(time), autoOverlayProgress(time));
+        return;
+      }
+      const enter = revealContext
+        ? overlayProgress(time, true, revealStartedAt, false)
+        : 1;
+      drawOverlay(metadata, time, enter, enter);
+    }
+
+    function textNeedsMarquee(time = performance.now()) {
+      if (!loadedFrame || canvas.height === 240 && $("square-layout").value === "cover-only") return false;
+      if (
+        canvas.height === 240
+        && $("square-layout").value === "auto-hide"
+        && autoOverlayProgress(time) <= 0
+      ) return false;
+      const metadata = loadedFrame.metadata;
+      const texts = canvas.height > 240 || $("square-layout").value === "framed"
+        ? [[String(metadata.title || "UNKNOWN"), "600 12px system-ui, sans-serif"], [String(metadata.artist || "UNKNOWN ARTIST"), "10px ui-monospace, monospace"]]
+        : [[String(metadata.title || "UNKNOWN"), "600 13px system-ui, sans-serif"], [String(metadata.artist || "UNKNOWN ARTIST"), "10px ui-monospace, monospace"]];
+      return texts.some(([text, font]) => {
+        ctx.font = font;
+        return ctx.measureText(text).width > 216;
+      });
+    }
+
+    function startMarqueeLoop() {
+      if (marqueeFrame) cancelAnimationFrame(marqueeFrame);
+      marqueeFrame = 0;
+      const tick = (time) => {
+        marqueeFrame = 0;
+        if (!loadedFrame) return;
+        renderLoadedScene(time);
+        const transitioning = autoOverlay.startedAt && time - autoOverlay.startedAt < 260;
+        if (textNeedsMarquee(time) || transitioning) marqueeFrame = requestAnimationFrame(tick);
+      };
+      if (textNeedsMarquee() || autoOverlay.startedAt) marqueeFrame = requestAnimationFrame(tick);
+    }
+
+    function showAutoOverlay() {
+      const now = performance.now();
+      autoOverlay = { from: autoOverlayProgress(now), to: 1, startedAt: now };
+      if (autoHideTimer) clearTimeout(autoHideTimer);
+      autoHideTimer = setTimeout(() => {
+        const hideAt = performance.now();
+        autoOverlay = { from: autoOverlayProgress(hideAt), to: 0, startedAt: hideAt };
+        autoHideTimer = setTimeout(() => {
+          autoOverlay = { from: 0, to: 0, startedAt: 0 };
+          autoHideTimer = 0;
+          startMarqueeLoop();
+        }, 280);
+        startMarqueeLoop();
+      }, 5000);
+      startMarqueeLoop();
+    }
+
+    function renderLoadedFrameImmediately(showAuto = false) {
+      if (!loadedFrame) return;
+      cancelVisualLoops();
+      if (showAuto && canvas.height === 240 && $("square-layout").value === "auto-hide") {
+        autoOverlay = { from: 0, to: 1, startedAt: performance.now() };
+        autoHideTimer = setTimeout(() => {
+          const now = performance.now();
+          autoOverlay = { from: autoOverlayProgress(now), to: 0, startedAt: now };
+          autoHideTimer = setTimeout(() => {
+            autoOverlay = { from: 0, to: 0, startedAt: 0 };
+            autoHideTimer = 0;
+            startMarqueeLoop();
+          }, 280);
+          startMarqueeLoop();
+        }, 5000);
+      }
+      renderLoadedScene(performance.now());
+      startMarqueeLoop();
+    }
+
+    function revealLoadedCover() {
+      if (!loadedFrame) return;
+      cancelVisualLoops();
+      const animation = $("animation").value;
+      const duration = 570;
+      const { grid, rgba, pixelCanvas, metadata } = loadedFrame;
+      const rect = coverRect();
+      const oldCanvas = document.createElement("canvas");
+      oldCanvas.width = canvas.width;
+      oldCanvas.height = canvas.height;
+      oldCanvas.getContext("2d").drawImage(canvas, 0, 0);
+      revealStartedAt = performance.now();
+      marqueeEpoch = revealStartedAt;
+
+      if (animation === "instant") {
+        renderLoadedScene(performance.now());
+        if (canvas.height === 240 && $("square-layout").value === "auto-hide") showAutoOverlay();
+        else startMarqueeLoop();
+        return;
+      }
+
+      let workingCanvas = null;
+      let workingContext = null;
+      let workingImage = null;
+      let revealOrder = null;
+      let copiedPixels = 0;
+      let blockSteps = [];
+      if (animation === "pixel-dissolve") {
+        workingCanvas = document.createElement("canvas");
+        workingCanvas.width = grid;
+        workingCanvas.height = grid;
+        workingContext = workingCanvas.getContext("2d", { willReadFrequently: false });
+        workingContext.imageSmoothingEnabled = false;
+        workingImage = workingContext.createImageData(grid, grid);
+        revealOrder = new Uint32Array(grid * grid);
+        for (let i = 0; i < revealOrder.length; i++) revealOrder[i] = i;
+        for (let i = revealOrder.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [revealOrder[i], revealOrder[j]] = [revealOrder[j], revealOrder[i]];
+        }
+      } else if (animation === "block-sharpen") {
+        const sizes = [...new Set([Math.max(1, Math.ceil(grid / 16)), Math.max(1, Math.ceil(grid / 8)), Math.max(1, Math.ceil(grid / 4)), Math.max(1, Math.ceil(grid / 2)), grid])];
+        blockSteps = sizes.map(size => {
+          const coarse = document.createElement("canvas");
+          coarse.width = size; coarse.height = size;
+          const coarseContext = coarse.getContext("2d");
+          coarseContext.imageSmoothingEnabled = false;
+          coarseContext.drawImage(pixelCanvas, 0, 0, grid, grid, 0, 0, size, size);
+          return coarse;
+        });
+      }
+
+      const drawReveal = (time) => {
+        const rawProgress = Math.min(1, (time - revealStartedAt) / duration);
+        const progress = easeProgress(rawProgress);
+        renderLoadedScene(time, (_activeRect, frameTime) => {
+          ctx.save();
+          ctx.imageSmoothingEnabled = false;
+          if (animation === "pixel-dissolve") {
+            const target = Math.floor(grid * grid * progress);
+            for (; copiedPixels < target; copiedPixels++) {
+              const pixel = revealOrder[copiedPixels];
+              const offset = pixel * 4;
+              workingImage.data[offset] = rgba[offset];
+              workingImage.data[offset + 1] = rgba[offset + 1];
+              workingImage.data[offset + 2] = rgba[offset + 2];
+              workingImage.data[offset + 3] = 255;
+            }
+            workingContext.putImageData(workingImage, 0, 0);
+            ctx.drawImage(workingCanvas, 0, 0, grid, grid, rect.x, rect.y, rect.width, rect.height);
+          } else if (animation === "block-sharpen") {
+            const step = Math.min(blockSteps.length - 1, Math.floor(rawProgress * blockSteps.length));
+            const coarse = blockSteps[step];
+            ctx.drawImage(coarse, 0, 0, coarse.width, coarse.height, rect.x, rect.y, rect.width, rect.height);
+          } else if (animation === "scanline") {
+            const revealedHeight = Math.ceil(rect.height * progress);
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(rect.x, rect.y, rect.width, revealedHeight);
+            ctx.clip();
+            ctx.drawImage(pixelCanvas, 0, 0, grid, grid, rect.x, rect.y, rect.width, rect.height);
+            ctx.restore();
+            if (revealedHeight < rect.height) {
+              ctx.fillStyle = metadata.theme?.accent || "#ff6b7d";
+              ctx.fillRect(rect.x, rect.y + revealedHeight, rect.width, 2);
+            }
+          } else if (animation === "cross-fade") {
+            ctx.globalAlpha = 1;
+            ctx.drawImage(oldCanvas, 0, 0);
+            ctx.globalAlpha = progress;
+            ctx.drawImage(pixelCanvas, 0, 0, grid, grid, rect.x, rect.y, rect.width, rect.height);
+          }
+          ctx.restore();
+        });
+        if (rawProgress < 1) {
+          revealFrame = requestAnimationFrame(drawReveal);
+          return;
+        }
+        revealFrame = 0;
+        renderLoadedScene(time);
+        if (canvas.height === 240 && $("square-layout").value === "auto-hide") showAutoOverlay();
+        else startMarqueeLoop();
+      };
+      renderLoadedScene(revealStartedAt, (_activeRect) => {
+        if (animation === "cross-fade") ctx.drawImage(oldCanvas, 0, 0);
+        else {
+          ctx.fillStyle = metadata.theme?.bg || "#101010";
+          ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+        }
+      });
+      revealFrame = requestAnimationFrame(drawReveal);
+    }
+
+    function drawPxcv(buffer) {
+      const bytes = new Uint8Array(buffer);
+      if (bytes.length < 9 || String.fromCharCode(...bytes.slice(0, 4)) !== "PXCV") throw new Error("Invalid PXCV magic");
+      if (bytes[4] !== 1) throw new Error(`Unsupported PXCV version ${bytes[4]}`);
+      const metadataLength = new DataView(buffer).getUint32(5, false);
+      const metadataEnd = 9 + metadataLength;
+      if (metadataEnd > bytes.length) throw new Error("Truncated PXCV metadata");
+      const metadata = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.slice(9, metadataEnd)));
+      const grid = Number(metadata.grid);
+      const pixelBytes = bytes.slice(metadataEnd);
+      if (!Number.isInteger(grid) || pixelBytes.length !== grid * grid * 2 || metadata.pixelBytes !== pixelBytes.length) throw new Error("PXCV pixel length mismatch");
+
+      const rgba = new Uint8ClampedArray(grid * grid * 4);
+      for (let source = 0, target = 0; source < pixelBytes.length; source += 2, target += 4) {
+        const value = (pixelBytes[source] << 8) | pixelBytes[source + 1];
+        const r = (value >> 11) & 31, g = (value >> 5) & 63, b = value & 31;
+        rgba[target] = (r << 3) | (r >> 2);
+        rgba[target + 1] = (g << 2) | (g >> 4);
+        rgba[target + 2] = (b << 3) | (b >> 2);
+        rgba[target + 3] = 255;
+      }
+      const unique565 = new Set();
+      for (let i = 0; i < pixelBytes.length; i += 2) unique565.add((pixelBytes[i] << 8) | pixelBytes[i + 1]);
+      const pixelCanvas = document.createElement("canvas");
+      pixelCanvas.width = grid; pixelCanvas.height = grid;
+      const pixelContext = pixelCanvas.getContext("2d", { alpha: false });
+      pixelContext.imageSmoothingEnabled = false;
+      pixelContext.putImageData(new ImageData(rgba, grid, grid), 0, 0);
+      loadedFrame = { metadata, grid, rgba, pixelCanvas, unique565: unique565.size };
+      recentTheme = metadata.theme || recentTheme;
+      $("track-title").textContent = metadata.title || "Unknown track";
+      $("track-artist").textContent = metadata.artist || "Unknown artist";
+      $("track-id").textContent = `trackId ${metadata.trackId || "—"}`;
+      $("cover-source").textContent = metadata.coverSource || "—";
+      $("unique-colors").textContent = unique565.size.toLocaleString();
+      $("frame-size").textContent = `${bytes.length.toLocaleString()} bytes`;
+      addSwatches(metadata.theme);
+      $("replay-reveal").disabled = false;
+      setState("DISPLAY", "PXCV frame received");
+      $("device").style.setProperty("--accent", recentTheme.accent || "#ff6b7d");
+      $("device").style.setProperty("--secondary", recentTheme.secondary || "#69a8ff");
+      revealLoadedCover();
+      return metadata;
+    }
+
+    function floatToPcm16(samples) {
+      const output = new Int16Array(samples.length);
+      for (let i = 0; i < samples.length; i++) {
+        const value = Math.max(-1, Math.min(1, samples[i]));
+        output[i] = value < 0 ? Math.round(value * 32768) : Math.round(value * 32767);
+      }
+      return new Uint8Array(output.buffer);
+    }
+    function encodeMulaw(pcm) {
+      const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+      const output = new Uint8Array(pcm.length / 2);
+      for (let i = 0; i < output.length; i++) {
+        const sample = view.getInt16(i * 2, true);
+        const sign = sample < 0 ? 0x80 : 0;
+        const magnitude = Math.min(Math.abs(sample), 32635) + 0x84;
+        let exponent = 7, mask = 0x4000;
+        while (exponent > 0 && !(magnitude & mask)) { exponent--; mask >>= 1; }
+        const mantissa = (magnitude >> (exponent + 3)) & 0x0f;
+        output[i] = (~(sign | (exponent << 4) | mantissa)) & 0xff;
+      }
+      return output;
+    }
+    function resampleMono(samples, sourceRate) {
+      if (sourceRate === 16000) return samples;
+      const outputLength = Math.floor(samples.length * 16000 / sourceRate);
+      const output = new Float32Array(outputLength);
+      const ratio = sourceRate / 16000;
+      for (let i = 0; i < outputLength; i++) {
+        const source = i * ratio, left = Math.floor(source), fraction = source - left;
+        const right = Math.min(samples.length - 1, left + 1);
+        output[i] = samples[left] * (1 - fraction) + samples[right] * fraction;
+      }
+      return output;
+    }
+    function mixDown(buffer, durationSeconds) {
+      const length = Math.min(buffer.length, Math.floor(durationSeconds * buffer.sampleRate));
+      const output = new Float32Array(length);
+      for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+        const data = buffer.getChannelData(channel);
+        for (let i = 0; i < length; i++) output[i] += data[i] / buffer.numberOfChannels;
+      }
+      return resampleMono(output, buffer.sampleRate);
+    }
+    function pcmFromRawFile(buffer) {
+      if (buffer.byteLength % 2) throw new Error("Raw .pcm must have an even byte count.");
+      const view = new DataView(buffer);
+      const count = Math.floor(buffer.byteLength / 2);
+      const pcm = new Uint8Array(buffer.slice(0, count * 2));
+      const samples = new Float32Array(count);
+      for (let i = 0; i < count; i++) samples[i] = view.getInt16(i * 2, true) / 32768;
+      return { samples, pcm };
+    }
+    function randomSession() {
+      return crypto.randomUUID().replace(/-/g, "");
+    }
+    function sleep(milliseconds) { return new Promise(resolve => setTimeout(resolve, milliseconds)); }
+    function networkSimulation() {
+      const preset = $("network").value;
+      if (preset === "chaos") return { delay: 500 + Math.random() * 5500, fail: .08 };
+      if (preset === "custom") {
+        return {
+          delay: Math.max(0, Math.min(12000, Number($("custom-delay").value) || 0)),
+          fail: Math.max(0, Math.min(100, Number($("custom-fail").value) || 0)) / 100
+        };
+      }
+      return { delay: 0, fail: 0 };
+    }
+    function paramsForChunk(seq, total, samples, isFinal, simulation) {
+      const params = new URLSearchParams({
+        session: currentSession,
+        seq: String(seq),
+        codec: $("codec").value,
+        sampleRate: "16000",
+        final: isFinal ? "1" : "0",
+        grid: $("grid").value,
+        response: isFinal ? "binary" : "binary",
+        samples: String(samples)
+      });
+      if (isFinal) params.set("total", String(total));
+      if (simulation.delay) params.set("simDelayMs", String(Math.round(simulation.delay)));
+      if (simulation.fail) params.set("simFailRate", String(simulation.fail));
+      if ($("drop-once").checked) params.set("simDropOnce", "1");
+      return params;
+    }
+    async function sendChunk(item, total) {
+      const maxRetries = Number($("retries").value);
+      const simulation = networkSimulation();
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        const row = item.row;
+        const label = row.querySelector(".state-text");
+        const elapsed = row.querySelector(".time");
+        const count = row.querySelector(".attempt");
+        const begin = performance.now();
+        setState("IDENTIFYING", `Sending chunk ${item.seq}`);
+        count.textContent = `${attempt + 1}/${maxRetries + 1}`;
+        if (attempt) { label.textContent = "RETRYING"; label.className = "state-text retry"; }
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), Number($("timeout").value));
+        try {
+          const response = await fetch(`/api/chunk?${paramsForChunk(item.seq, total, item.samples, item.final, simulation)}`, {
+            method: "POST",
+            body: item.bytes,
+            headers: { "Content-Type": "application/octet-stream" },
+            cache: "no-store",
+            signal: controller.signal
+          });
+          clearTimeout(timer);
+          const payload = await response.arrayBuffer();
+          elapsed.textContent = `${Math.round(performance.now() - begin)}ms`;
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          label.textContent = item.final ? "FRAME RX" : "ACK";
+          label.className = "state-text good";
+          if (item.final) {
+            $("frame-size").textContent = `${payload.byteLength.toLocaleString()} bytes`;
+            drawPxcv(payload);
+          }
+          return item.final ? payload : null;
+        } catch (error) {
+          clearTimeout(timer);
+          elapsed.textContent = `${Math.round(performance.now() - begin)}ms`;
+          if (attempt >= maxRetries) {
+            label.textContent = error.name === "AbortError" ? "TIMEOUT" : "FAILED";
+            label.className = "state-text bad";
+            throw error;
+          }
+          label.textContent = "RETRY";
+          label.className = "state-text retry";
+          await sleep(120 * (attempt + 1));
+        }
+      }
+      return null;
+    }
+    async function uploadItems(items, liveProducer = null) {
+      const queue = [];
+      let wake = null, producerDone = false, finalResponse = null, failure = null, inFlight = false;
+      const capacity = $("buffer-profile").value === "wroom" ? 4 : Infinity;
+      const notify = () => { if (wake) { wake(); wake = null; } };
+      const push = (item) => {
+        if (queue.length + Number(inFlight) >= capacity) throw new Error("BUFFER FULL / NETWORK ERROR");
+        queue.push(item); updateBuffer(queue.length + Number(inFlight)); notify();
+      };
+      const sender = (async () => {
+        let sent = 0;
+        while (!producerDone || queue.length) {
+          if (!queue.length) { await new Promise(resolve => { wake = resolve; }); continue; }
+          const item = queue.shift(); inFlight = true; updateBuffer(queue.length + 1);
+          try {
+            const result = await sendChunk(item, item.final ? item.seq + 1 : 0);
+            if (item.final) finalResponse = result;
+            sent++;
+          } catch (error) { failure = error; producerDone = true; inFlight = false; notify(); break; }
+          inFlight = false; updateBuffer(queue.length);
+        }
+        return sent;
+      })();
+      try {
+        if (liveProducer) await liveProducer(push, () => failure);
+        else {
+          for (const item of items) {
+            if (failure || stopRequested) break;
+            push(item);
+            await sleep(item.durationMs);
+          }
+        }
+      } catch (error) {
+        failure = error;
+        if (String(error.message).includes("BUFFER FULL")) {
+          setState("ERROR", "WROOM ring buffer overflow");
+          setNote("BUFFER FULL / NETWORK ERROR · Reduce latency or use PSRAM profile.", true);
+        }
+      } finally {
+        producerDone = true; notify();
+      }
+      await sender;
+      updateBuffer(0);
+      if (failure) throw failure;
+      return finalResponse;
+    }
+
+    function encodeAndSplit(pcm, codec, maxBytes, durationSeconds) {
+      const encoded = codec === "mulaw" ? encodeMulaw(pcm) : pcm;
+      const chunkWidth = codec === "mulaw" ? maxBytes : maxBytes - (maxBytes % 2);
+      const result = [];
+      for (let offset = 0; offset < encoded.length; offset += chunkWidth) {
+        const bytes = encoded.slice(offset, Math.min(offset + chunkWidth, encoded.length));
+        const samples = codec === "mulaw" ? bytes.length : bytes.length / 2;
+        result.push({
+          seq: result.length, bytes, samples, final: false,
+          durationMs: durationSeconds * samples / (pcm.length / 2) * 1000,
+          row: timelineRow(result.length, bytes.length)
+        });
+      }
+      if (!result.length) throw new Error("No audio samples were captured.");
+      result[result.length - 1].final = true;
+      return result;
+    }
+    function createLiveProducer(durationSeconds, maxBytes) {
+      const codec = $("codec").value;
+      const maxSamples = Math.floor(durationSeconds * 16000);
+      const pieceSamples = codec === "mulaw" ? maxBytes : maxBytes - (maxBytes % 2);
+      let encodedBuffer = new Uint8Array(0), seq = 0, pending = null, capturedSamples = 0;
+      let previous = 0, phase = 0, hasPrevious = false, frameQueue = [];
+      const pushOutputSamples = (floats) => {
+        const pcm = floatToPcm16(floats);
+        const encoded = codec === "mulaw" ? encodeMulaw(pcm) : pcm;
+        capturedSamples += floats.length;
+        const combined = new Uint8Array(encodedBuffer.length + encoded.length);
+        combined.set(encodedBuffer); combined.set(encoded, encodedBuffer.length);
+        encodedBuffer = combined;
+        while (encodedBuffer.length >= pieceSamples) {
+          const size = codec === "mulaw" ? pieceSamples : pieceSamples;
+          const bytes = encodedBuffer.slice(0, size);
+          encodedBuffer = encodedBuffer.slice(size);
+          const samples = codec === "mulaw" ? size : size / 2;
+          const item = { seq: seq++, bytes, samples, final: false, durationMs: 0, row: timelineRow(seq - 1, bytes.length) };
+          if (pending) queuePending(item);
+          pending = item;
+        }
+      };
+      const queuePending = (next) => {
+        frameQueue.push(pending);
+        pending = next;
+      };
+      const callback = (event) => {
+        if (stopRequested || capturedSamples >= maxSamples) return;
+        const input = event.inputBuffer.getChannelData(0);
+        const combined = new Float32Array(input.length + (hasPrevious ? 1 : 0));
+        if (hasPrevious) combined[0] = previous;
+        combined.set(input, hasPrevious ? 1 : 0);
+        const offset = hasPrevious ? 1 : 0;
+        const output = [];
+        while (
+          phase < combined.length - 1
+          && capturedSamples + output.length < maxSamples
+        ) {
+          const left = Math.floor(phase), fraction = phase - left;
+          output.push(combined[left] * (1 - fraction) + combined[left + 1] * fraction);
+          phase += audioContext.sampleRate / 16000;
+        }
+        phase -= combined.length - 1;
+        previous = combined[combined.length - 1];
+        hasPrevious = true;
+        if (output.length) pushOutputSamples(Float32Array.from(output));
+      };
+      return {
+        callback,
+        async produce(push, getFailure) {
+          const endAt = performance.now() + durationSeconds * 1000;
+          while (performance.now() < endAt && !stopRequested && !getFailure()) {
+            while (frameQueue.length) push(frameQueue.shift());
+            await sleep(40);
+          }
+          while (frameQueue.length) push(frameQueue.shift());
+          if (encodedBuffer.length) {
+            const aligned = codec === "pcm16" ? encodedBuffer.length - (encodedBuffer.length % 2) : encodedBuffer.length;
+            if (aligned) {
+              const bytes = encodedBuffer.slice(0, aligned);
+              const samples = codec === "mulaw" ? aligned : aligned / 2;
+              const item = { seq: seq++, bytes, samples, final: false, durationMs: 0, row: timelineRow(seq - 1, bytes.length) };
+              if (pending) queuePending(item);
+              pending = item;
+            }
+          }
+          if (pending && !getFailure()) {
+            pending.final = true;
+            frameQueue.push(pending);
+            pending = null;
+          }
+          while (frameQueue.length && !getFailure()) push(frameQueue.shift());
+          if (!seq) throw new Error("Microphone did not produce audio.");
+        }
+      };
+    }
+    async function playItems(items) {
+      currentSession = randomSession();
+      items.forEach(item => { item.session = currentSession; });
+      $("timeline").replaceChildren();
+      setState("LISTENING", "Buffering audio chunks");
+      $("hardware-button").classList.add("active");
+      startedAt = performance.now();
+      elapsedTimer = setInterval(updateElapsed, 100);
+      const response = await uploadItems(items);
+      clearInterval(elapsedTimer);
+      if (!response) throw new Error("No final PXCV response.");
+      return response;
+    }
+    async function startFileCapture() {
+      if (!selectedFile) throw new Error("Load or drop an audio file first.");
+      const duration = Number($("duration").value);
+      let samples;
+      if (selectedFile.name.toLowerCase().endsWith(".pcm")) {
+        const raw = pcmFromRawFile(await selectedFile.arrayBuffer());
+        samples = raw.samples.slice(0, duration * 16000);
+      } else {
+        audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        const decoded = await audioContext.decodeAudioData(await selectedFile.arrayBuffer());
+        samples = mixDown(decoded, duration);
+        await audioContext.close(); audioContext = null;
+      }
+      const actualDuration = samples.length / 16000;
+      const pcm = floatToPcm16(samples);
+      const items = encodeAndSplit(pcm, $("codec").value, Number($("chunk-size").value), actualDuration);
+      await playItems(items);
+    }
+    async function startMicrophone() {
+      const duration = Number($("duration").value);
+      audioContext = new (window.AudioContext || window.webkitAudioContext)();
+      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      const source = audioContext.createMediaStreamSource(mediaStream);
+      processor = audioContext.createScriptProcessor(2048, 1, 1);
+      const producer = createLiveProducer(duration, Number($("chunk-size").value));
+      processor.onaudioprocess = producer.callback;
+      source.connect(processor);
+      processor.connect(audioContext.destination);
+      $("timeline").replaceChildren();
+      currentSession = randomSession();
+      setState("LISTENING", "Microphone capture active");
+      $("hardware-button").classList.add("active");
+      startedAt = performance.now();
+      elapsedTimer = setInterval(updateElapsed, 100);
+      try {
+        await uploadItems([], (push, getFailure) => producer.produce(push, getFailure));
+      } finally {
+        if (processor) { processor.disconnect(); processor.onaudioprocess = null; processor = null; }
+        if (mediaStream) { mediaStream.getTracks().forEach(track => track.stop()); mediaStream = null; }
+        if (audioContext) { await audioContext.close(); audioContext = null; }
+        clearInterval(elapsedTimer);
+      }
+    }
+    async function beginCapture(sourceMode = activeSource) {
+      if (running) { stopRequested = true; setNote("Capture cancelled by hardware button."); return; }
+      cancelVisualLoops();
+      activeSource = sourceMode;
+      running = true; stopRequested = false;
+      $("hardware-button").textContent = "CANCEL";
+      $("mic-button").disabled = true; $("file-button").disabled = true;
+      try {
+        if (sourceMode === "mic" && navigator.mediaDevices?.getUserMedia) await startMicrophone();
+        else await startFileCapture();
+        setNote("Artwork decoded and rendered to the virtual TFT.");
+      } catch (error) {
+        if (stopRequested) {
+          setState("IDLE", "Capture cancelled");
+          setNote("Capture cancelled by hardware button.");
+        } else {
+          setState("ERROR", "Capture / link failed");
+          setNote(error.message || "Capture failed.", true);
+          $("screen-state").textContent = "LINK ERROR";
+        }
+      } finally {
+        running = false; stopRequested = false;
+        $("hardware-button").textContent = "PUSH";
+        $("hardware-button").classList.remove("active");
+        $("mic-button").disabled = false; $("file-button").disabled = false;
+        updateBuffer(0);
+      }
+    }
+    function chooseFile(file) {
+      if (!file) return;
+      selectedFile = file;
+      $("file-name").textContent = file.name;
+      activeSource = "file";
+      $("run-file").hidden = false;
+      $("file-button").textContent = "Choose another";
+    }
+    async function loadConfig() {
+      try {
+        const response = await fetch("/api/config", { cache: "no-store" });
+        const config = await response.json();
+        targetUrl = config.targetUrl;
+        $("grid").value = String(config.defaultGrid);
+        $("chunk-size").value = String(config.defaultChunkBytes);
+        $("token-status").innerHTML = `Upstream <b>${escapeHtml(targetUrl)}</b> · Token <b class="${config.tokenConfigured ? "yes" : "no"}">${config.tokenConfigured ? "configured locally" : "not configured"}</b>`;
+      } catch (_) {
+        $("token-status").textContent = "Local proxy unavailable. Start simulator/server.py.";
+      }
+    }
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
+    }
+
+    $("profile").addEventListener("change", setProfile);
+    $("square-layout").addEventListener("change", () => renderLoadedFrameImmediately(true));
+    $("animation").addEventListener("change", () => renderLoadedFrameImmediately(true));
+    $("replay-reveal").addEventListener("click", revealLoadedCover);
+    canvas.addEventListener("click", () => {
+      if (canvas.height === 240 && $("square-layout").value === "auto-hide" && loadedFrame) {
+        showAutoOverlay();
+      }
+    });
+    $("scale").addEventListener("change", setScale);
+    $("backlight").addEventListener("change", setBacklight);
+    $("led-ring").addEventListener("change", setRing);
+    $("mic-button").addEventListener("click", () => beginCapture("mic"));
+    $("run-file").addEventListener("click", () => beginCapture("file"));
+    $("hardware-button").addEventListener("click", beginCapture);
+    $("file-button").addEventListener("click", () => $("audio-file").click());
+    $("audio-file").addEventListener("change", event => chooseFile(event.target.files[0]));
+    $("drop-zone").addEventListener("dragover", event => { event.preventDefault(); event.currentTarget.classList.add("drag"); });
+    $("drop-zone").addEventListener("dragleave", event => event.currentTarget.classList.remove("drag"));
+    $("drop-zone").addEventListener("drop", event => {
+      event.preventDefault(); event.currentTarget.classList.remove("drag");
+      chooseFile(event.dataTransfer.files[0]);
+    });
+    $("network").addEventListener("change", () => {
+      const custom = $("network").value === "custom";
+      $("custom-delay").disabled = !custom; $("custom-fail").disabled = !custom;
+    });
+    $("network").dispatchEvent(new Event("change"));
+    setProfile(); setScale(); setBacklight(); setRing(); updateBuffer(0); loadConfig();
+  </script>
+</body>
+</html>

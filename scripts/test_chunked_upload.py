@@ -6,6 +6,7 @@ import http.client
 import json
 import math
 import os
+import re
 import ssl
 import struct
 import sys
@@ -22,7 +23,10 @@ from app.audio import encode_ima_adpcm_chunk, encode_mulaw
 
 
 MAX_CHUNK_BYTES = 24_576
+RESULT_PAGE_BYTES = 12_288
+MAX_RESULT_SLICE_RETRIES = 3
 SAMPLE_RATE = 16_000
+RESULT_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 
 
 def _arguments() -> argparse.Namespace:
@@ -41,6 +45,9 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--grid", type=int, default=48)
     parser.add_argument(
         "--response", choices=("binary", "json", "png"), default="binary"
+    )
+    parser.add_argument(
+        "--delivery", choices=("inline", "auto", "paged"), default="auto"
     )
     parser.add_argument("--output", type=Path)
     parser.add_argument("--delay", type=float, default=0.0)
@@ -131,6 +138,134 @@ def _post_chunk(
         connection.close()
 
 
+def _result_endpoint(chunk_endpoint: str) -> str:
+    parsed = urlsplit(chunk_endpoint)
+    if parsed.path.endswith("/identify/chunk"):
+        result_path = parsed.path[: -len("chunk")] + "result"
+    else:
+        result_path = "/identify/result"
+    return parsed._replace(path=result_path, query="", fragment="").geturl()
+
+
+def _get_result_slice(
+    endpoint: str,
+    result_id: str,
+    offset: int,
+    expected_bytes: int,
+    token: str,
+) -> tuple[int, bytes, float, int]:
+    parsed = urlsplit(endpoint)
+    query = urlencode(
+        {"id": result_id, "offset": str(offset), "limit": str(RESULT_PAGE_BYTES)}
+    )
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Connection": "close",
+    }
+    slice_started = time.perf_counter()
+    last_error: Exception | None = None
+    for attempt in range(MAX_RESULT_SLICE_RETRIES + 1):
+        connection_type = (
+            http.client.HTTPSConnection
+            if parsed.scheme == "https"
+            else http.client.HTTPConnection
+        )
+        connection_kwargs = {"timeout": 6.0}
+        if parsed.scheme == "https":
+            connection_kwargs["context"] = ssl.create_default_context()
+        connection = connection_type(
+            parsed.hostname, parsed.port, **connection_kwargs
+        )
+        try:
+            connection.request(
+                "GET",
+                f"{parsed.path}?{query}",
+                headers=headers,
+            )
+            response = connection.getresponse()
+            if response.status != 200:
+                status = response.status
+                body = response.read(4096)
+                if status not in {408, 429} and status < 500:
+                    return status, body, time.perf_counter() - slice_started, attempt
+                last_error = OSError(f"HTTP {status}")
+            else:
+                body = bytearray()
+                while True:
+                    part = response.read(4096)
+                    if not part:
+                        break
+                    if len(body) + len(part) > RESULT_PAGE_BYTES:
+                        raise ValueError("result slice exceeded its configured limit")
+                    body.extend(part)
+                if len(body) == expected_bytes:
+                    return (
+                        200,
+                        bytes(body),
+                        time.perf_counter() - slice_started,
+                        attempt,
+                    )
+                last_error = OSError("incomplete result slice")
+        except (OSError, http.client.HTTPException) as exc:
+            last_error = exc
+        finally:
+            connection.close()
+
+        if attempt < MAX_RESULT_SLICE_RETRIES:
+            time.sleep(0.1 * (attempt + 1))
+
+    assert last_error is not None
+    raise last_error
+
+
+def _download_paged_result(
+    endpoint: str,
+    ticket_body: bytes,
+    token: str,
+) -> bytes | None:
+    try:
+        ticket = json.loads(ticket_body)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(ticket, dict) or ticket.get("mode") != "paged":
+        return None
+    result_id = ticket.get("resultId")
+    total_bytes = ticket.get("totalBytes")
+    if (
+        not isinstance(result_id, str)
+        or not RESULT_ID_PATTERN.fullmatch(result_id)
+        or not isinstance(total_bytes, int)
+        or isinstance(total_bytes, bool)
+        or not 1 <= total_bytes <= 1_000_000
+    ):
+        raise ValueError("server returned an invalid paged result ticket")
+
+    result_endpoint = _result_endpoint(endpoint)
+    assembled = bytearray()
+    total_slices = (total_bytes + RESULT_PAGE_BYTES - 1) // RESULT_PAGE_BYTES
+    for slice_number, offset in enumerate(
+        range(0, total_bytes, RESULT_PAGE_BYTES), start=1
+    ):
+        expected_bytes = min(RESULT_PAGE_BYTES, total_bytes - offset)
+        status, content, elapsed, retries = _get_result_slice(
+            result_endpoint,
+            result_id,
+            offset,
+            expected_bytes,
+            token,
+        )
+        print(
+            f"result slice {slice_number}/{total_slices}: HTTP {status}, "
+            f"{len(content)} bytes, {elapsed:.3f}s, retries={retries}"
+        )
+        if status != 200:
+            raise ValueError(f"result slice request returned HTTP {status}")
+        assembled.extend(content)
+    if len(assembled) != total_bytes:
+        raise ValueError("assembled result length does not match the ticket")
+    return bytes(assembled)
+
+
 def _summary(response: bytes, mode: str, grid: int) -> str:
     if mode == "json":
         metadata = json.loads(response.decode("utf-8"))
@@ -188,6 +323,7 @@ def main() -> int:
         }
         if is_final:
             params["total"] = str(len(chunks))
+            params["delivery"] = args.delivery
         started = time.perf_counter()
         try:
             status_code, response_body = _post_chunk(
@@ -208,6 +344,16 @@ def main() -> int:
             time.sleep(args.delay)
 
     assert response_body is not None
+    try:
+        paged_body = _download_paged_result(endpoint, response_body, args.token)
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        print(
+            f"paged result download failed: {type(exc).__name__}",
+            file=sys.stderr,
+        )
+        return 1
+    if paged_body is not None:
+        response_body = paged_body
     output_path = args.output or _default_output(args.response)
     output_path.write_bytes(response_body)
     print(f"saved final response to {output_path}")

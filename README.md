@@ -32,6 +32,10 @@ The Dockerfile is also kept for plans that support custom Dockerfiles.
 | `MAX_CHUNK_BYTES` | `24576` | Maximum streamed `/identify/chunk` request size |
 | `CHUNK_SESSION_TTL_SECONDS` | `60` | Idle chunk-session lifetime |
 | `MAX_ACTIVE_SESSIONS` | `16` | Maximum in-memory chunk sessions |
+| `RESULT_TTL_SECONDS` | `90` | Lifetime of a paged result |
+| `MAX_PENDING_RESULTS` | `16` | Maximum in-memory paged results |
+| `MAX_RESULT_CHUNK_BYTES` | `24576` | Maximum `/identify/result` slice size; must be at least `12288` |
+| `MAX_RESULT_BYTES` | `512000` | Maximum stored paged response size |
 
 `GET /health` is public and makes no network or dependency calls. All other
 routes require `Authorization: Bearer <API_TOKEN>`.
@@ -52,7 +56,9 @@ routes require `Authorization: Bearer <API_TOKEN>`.
   followed by low-nibble-first Intel/DVI IMA ADPCM. Pass `samples` to trim an
   encoder's padded final nibble. Retries overwrite the same sequence number.
   Chunk uploads close the connection after each response; only finalization
-  consumes the recognition rate limit.
+  consumes the recognition rate limit. On the final request, `delivery=paged`
+  returns a result ticket, while `delivery=auto` pages responses larger than
+  24,576 bytes; both use authenticated `GET /identify/result` slices.
 
 `response=json` returns track metadata and theme only. `response=png` returns a
 240x320 preview (240x240 nearest-neighbor pixel cover plus an 80px theme bar).
@@ -109,4 +115,25 @@ python scripts/test_chunked_upload.py --url https://your-service.example \
   --input clip.pcm
 ```
 
-Set `API_TOKEN` in the environment or pass `--token` locally.
+The CLI defaults to `--delivery auto`; use `--delivery inline` or
+`--delivery paged` to select another result mode. Set `API_TOKEN` in the
+environment or pass `--token` locally.
+
+## Local hardware simulator
+
+The standalone workbench under `simulator/` listens only on `127.0.0.1`, keeps
+`API_TOKEN` in its Python proxy, and forwards each chunk over a fresh HTTPS
+connection with `Connection: close`. It is excluded from the Docker build.
+The proxy uses `httpx` when installed and falls back to Python's standard
+library HTTP client otherwise. For large binary grids it requests paged
+delivery and assembles the slices transparently before returning the PXCV frame
+to the browser. Run:
+
+```sh
+export API_TOKEN='your-service-token'
+python3 simulator/server.py
+```
+
+Open `http://127.0.0.1:8787` in a browser. Use `--url` and `--port` to override
+the upstream service and local port. The simulator supports microphone capture,
+audio files, ESP32-style upload pacing/retries, and direct `PXCV` frame rendering.

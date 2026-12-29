@@ -7,6 +7,7 @@ __pycache__
 .git
 *.py[cod]
 tests/
+simulator/
 cover-preview/
 **/cover-preview/
 *.wav

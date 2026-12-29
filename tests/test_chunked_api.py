@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import wave
+from types import SimpleNamespace
 
 import httpx
 import pytest
 from PIL import Image
 
+import app.main as main_module
 from app.config import Settings
 from app.imaging import FetchedCover
 from app.main import create_app
@@ -34,12 +37,20 @@ def test_chunk_settings_are_read_from_environment(monkeypatch) -> None:
     monkeypatch.setenv("MAX_CHUNK_BYTES", "8192")
     monkeypatch.setenv("CHUNK_SESSION_TTL_SECONDS", "45")
     monkeypatch.setenv("MAX_ACTIVE_SESSIONS", "8")
+    monkeypatch.setenv("RESULT_TTL_SECONDS", "75")
+    monkeypatch.setenv("MAX_PENDING_RESULTS", "9")
+    monkeypatch.setenv("MAX_RESULT_CHUNK_BYTES", "16384")
+    monkeypatch.setenv("MAX_RESULT_BYTES", "400000")
 
     settings = Settings.from_env()
 
     assert settings.max_chunk_bytes == 8192
     assert settings.chunk_session_ttl_seconds == 45
     assert settings.max_active_sessions == 8
+    assert settings.result_ttl_seconds == 75
+    assert settings.max_pending_results == 9
+    assert settings.max_result_chunk_bytes == 16384
+    assert settings.max_result_bytes == 400000
 
 
 def _app(settings: Settings | None = None, expected_rate: int = 16_000):
@@ -94,6 +105,8 @@ def _chunk_params(
     sample_rate: int = 16_000,
     samples: int | None = None,
     response: str = "binary",
+    grid: int = 24,
+    delivery: str | None = None,
 ) -> dict[str, str]:
     params = {
         "session": session,
@@ -102,12 +115,346 @@ def _chunk_params(
         "sampleRate": str(sample_rate),
         "final": str(final),
         "response": response,
+        "grid": str(grid),
     }
     if total is not None:
         params["total"] = str(total)
     if samples is not None:
         params["samples"] = str(samples)
+    if delivery is not None:
+        params["delivery"] = delivery
     return params
+
+
+@pytest.mark.asyncio
+async def test_auto_pages_large_binary_result_and_matches_inline() -> None:
+    app = _app()
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(
+        main_module, "time", SimpleNamespace(monotonic=lambda: 100.0)
+    )
+    pcm = b"\x10\x00" * 512
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            inline = await client.post(
+                "/identify/chunk",
+                params=_chunk_params(
+                    "inline-result",
+                    0,
+                    final=1,
+                    total=1,
+                    grid=120,
+                ),
+                content=pcm,
+                headers=_headers(),
+            )
+            paged = await client.post(
+                "/identify/chunk",
+                params=_chunk_params(
+                    "paged-result",
+                    0,
+                    final=1,
+                    total=1,
+                    grid=120,
+                    delivery="auto",
+                ),
+                content=pcm,
+                headers=_headers(),
+            )
+            assert inline.status_code == paged.status_code == 200
+            assert inline.content.startswith(b"PXCV")
+            ticket = paged.json()
+            assert paged.headers["connection"] == "close"
+            assert ticket["mode"] == "paged"
+            assert ticket["contentType"] == "application/octet-stream"
+            assert ticket["expiresIn"] == 90
+            assert ticket["chunkBytes"] == 12_288
+            assembled = bytearray()
+            for offset in range(0, ticket["totalBytes"], ticket["chunkBytes"]):
+                part = await client.get(
+                    "/identify/result",
+                    params={
+                        "id": ticket["resultId"],
+                        "offset": offset,
+                        "limit": ticket["chunkBytes"],
+                    },
+                    headers=_headers(),
+                )
+                assert part.status_code == 200
+                assert part.headers["connection"] == "close"
+                assert part.headers["content-type"] == "application/octet-stream"
+                assembled.extend(part.content)
+    finally:
+        monkeypatch.undo()
+
+    assert len(assembled) == ticket["totalBytes"]
+    assert bytes(assembled) == inline.content
+
+
+@pytest.mark.asyncio
+async def test_paged_result_slices_are_idempotent_and_use_chunk_rate_limit(
+    monkeypatch,
+) -> None:
+    app = _app(_settings(rate_limit_per_min=2))
+    monkeypatch.setattr(
+        main_module, "time", SimpleNamespace(monotonic=lambda: 100.0)
+    )
+    pcm = b"\x10\x00" * 512
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        ticket_response = await client.post(
+            "/identify/chunk",
+            params=_chunk_params(
+                "slice-rate-limit",
+                0,
+                final=1,
+                total=1,
+                grid=240,
+                delivery="paged",
+            ),
+            content=pcm,
+            headers=_headers(),
+        )
+        assert ticket_response.status_code == 200
+        ticket = ticket_response.json()
+        assert ticket["mode"] == "paged"
+        inline = await client.post(
+            "/identify/chunk",
+            params=_chunk_params(
+                "slice-rate-inline",
+                0,
+                final=1,
+                total=1,
+                grid=240,
+            ),
+            content=pcm,
+            headers=_headers(),
+        )
+        assert inline.status_code == 200
+        assert inline.content.startswith(b"PXCV")
+        offsets = list(range(0, ticket["totalBytes"], ticket["chunkBytes"]))
+        pieces: dict[int, bytes] = {}
+        retried_piece = None
+        for offset in [offsets[1], offsets[0], offsets[1], *offsets[2:]]:
+            part = await client.get(
+                "/identify/result",
+                params={"id": ticket["resultId"], "offset": offset},
+                headers=_headers(),
+            )
+            assert part.status_code == 200
+            assert int(part.headers["x-total-bytes"]) == ticket["totalBytes"]
+            assert int(part.headers["x-offset"]) == offset
+            assert int(part.headers["x-bytes"]) == len(part.content)
+            assert part.headers["x-original-content-type"] == "application/octet-stream"
+            assert part.headers["x-done"] == (
+                "1" if offset + len(part.content) == ticket["totalBytes"] else "0"
+            )
+            if offset in pieces:
+                assert part.content == pieces[offset]
+                retried_piece = part.content
+            pieces[offset] = part.content
+
+    assembled = b"".join(pieces[offset] for offset in offsets)
+    assert len(offsets) == 10
+    assert len(pieces) == len(offsets)
+    assert len(assembled) == ticket["totalBytes"]
+    assert retried_piece == pieces[offsets[1]]
+    assert assembled == inline.content
+    assert app.state.pcm_received == [pcm, pcm]
+
+
+@pytest.mark.asyncio
+async def test_auto_delivery_keeps_small_results_inline() -> None:
+    app = _app()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/identify/chunk",
+            params=_chunk_params(
+                "auto-small",
+                0,
+                final=1,
+                total=1,
+                delivery="auto",
+            ),
+            content=b"\x10\x00" * 512,
+            headers=_headers(),
+        )
+
+    assert response.status_code == 200
+    assert response.content.startswith(b"PXCV")
+    assert len(app.state.pending_results) == 0
+
+
+@pytest.mark.asyncio
+async def test_result_byte_cap_applies_only_to_paged_storage() -> None:
+    app = _app(_settings(max_result_bytes=1000))
+    pcm = b"\x10\x00" * 512
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        paged = await client.post(
+            "/identify/chunk",
+            params=_chunk_params(
+                "oversized-result",
+                0,
+                final=1,
+                total=1,
+                delivery="paged",
+            ),
+            content=pcm,
+            headers=_headers(),
+        )
+        inline = await client.post(
+            "/identify/chunk",
+            params=_chunk_params(
+                "inline-over-limit",
+                0,
+                final=1,
+                total=1,
+            ),
+            content=pcm,
+            headers=_headers(),
+        )
+
+    assert paged.status_code == 413
+    assert paged.json()["error"] == "result_too_large"
+    assert inline.status_code == 200
+    assert inline.content.startswith(b"PXCV")
+    assert len(app.state.pending_results) == 0
+
+
+@pytest.mark.asyncio
+async def test_result_endpoint_auth_validation_and_expiry() -> None:
+    app = _app(_settings(result_ttl_seconds=1))
+    pcm = b"\x10\x00" * 512
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        ticket_response = await client.post(
+            "/identify/chunk",
+            params=_chunk_params(
+                "result-auth",
+                0,
+                final=1,
+                total=1,
+                delivery="paged",
+            ),
+            content=pcm,
+            headers=_headers(),
+        )
+        ticket = ticket_response.json()
+        result_id = ticket["resultId"]
+        unauthorized = await client.get(
+            "/identify/result", params={"id": result_id, "offset": 0}
+        )
+        invalid_id = await client.get(
+            "/identify/result",
+            params={"id": "not-a-valid-id", "offset": 0},
+            headers=_headers(),
+        )
+        missing_offset = await client.get(
+            "/identify/result",
+            params={"id": result_id},
+            headers=_headers(),
+        )
+        negative_offset = await client.get(
+            "/identify/result",
+            params={"id": result_id, "offset": -1},
+            headers=_headers(),
+        )
+        outside_offset = await client.get(
+            "/identify/result",
+            params={"id": result_id, "offset": ticket["totalBytes"]},
+            headers=_headers(),
+        )
+        zero_limit = await client.get(
+            "/identify/result",
+            params={"id": result_id, "offset": 0, "limit": 0},
+            headers=_headers(),
+        )
+        oversized_limit = await client.get(
+            "/identify/result",
+            params={"id": result_id, "offset": 0, "limit": 24_577},
+            headers=_headers(),
+        )
+        assert unauthorized.status_code == 401
+        assert invalid_id.status_code == 400
+        assert missing_offset.status_code == 400
+        assert negative_offset.status_code == outside_offset.status_code == 400
+        assert zero_limit.status_code == oversized_limit.status_code == 400
+        await asyncio.sleep(1.05)
+        expired = await client.get(
+            "/identify/result",
+            params={"id": result_id, "offset": 0},
+            headers=_headers(),
+        )
+
+    assert expired.status_code == 404
+    assert len(app.state.pending_results) == 0
+
+
+@pytest.mark.asyncio
+async def test_pending_result_capacity_prunes_expired_results() -> None:
+    app = _app(
+        _settings(
+            result_ttl_seconds=1,
+            max_pending_results=1,
+        )
+    )
+    pcm = b"\x10\x00" * 512
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        first = await client.post(
+            "/identify/chunk",
+            params=_chunk_params(
+                "pending-first",
+                0,
+                final=1,
+                total=1,
+                delivery="paged",
+            ),
+            content=pcm,
+            headers=_headers(),
+        )
+        full = await client.post(
+            "/identify/chunk",
+            params=_chunk_params(
+                "pending-full",
+                0,
+                final=1,
+                total=1,
+                delivery="paged",
+            ),
+            content=pcm,
+            headers=_headers(),
+        )
+        assert first.status_code == 200
+        assert full.status_code == 503
+        await asyncio.sleep(1.05)
+        after_expiry = await client.post(
+            "/identify/chunk",
+            params=_chunk_params(
+                "pending-after-expiry",
+                0,
+                final=1,
+                total=1,
+                delivery="paged",
+            ),
+            content=pcm,
+            headers=_headers(),
+        )
+
+    assert after_expiry.status_code == 200
+    assert len(app.state.pending_results) == 1
 
 
 @pytest.mark.asyncio

@@ -31,6 +31,10 @@ class Settings:
     max_chunk_bytes: int = 24_576
     chunk_session_ttl_seconds: int = 60
     max_active_sessions: int = 16
+    result_ttl_seconds: int = 90
+    max_pending_results: int = 16
+    max_result_chunk_bytes: int = 24_576
+    max_result_bytes: int = 512_000
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -52,4 +56,10 @@ class Settings:
                 "CHUNK_SESSION_TTL_SECONDS", 60, 1
             ),
             max_active_sessions=_read_int("MAX_ACTIVE_SESSIONS", 16, 1),
+            result_ttl_seconds=_read_int("RESULT_TTL_SECONDS", 90, 1),
+            max_pending_results=_read_int("MAX_PENDING_RESULTS", 16, 1),
+            max_result_chunk_bytes=_read_int(
+                "MAX_RESULT_CHUNK_BYTES", 24_576, 12_288
+            ),
+            max_result_bytes=_read_int("MAX_RESULT_BYTES", 512_000, 1),
         )
