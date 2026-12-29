@@ -1,9 +1,0 @@
-# Belmo/Coolify's Nixpacks image ships Node 22.11. Vite 8 needs >= 22.12,
-# or npm skips the Linux native binding and the client build fails.
-[phases.install]
-dependsOn = ["setup"]
-cmds = [
-  "bash scripts/install-node22.sh",
-  "export PATH=/opt/node/bin:$PATH",
-  "npm ci",
-]

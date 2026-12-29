@@ -1,130 +1,78 @@
-# Foley Royale
+# Pixel Cover API
 
-**A live party game of mouth-sound Foley.**  
-Everyone writes a scene, mimics it with sounds only, and passes the album around the room. Players record a Foley clip or guess what they heard, then the host reveals how every album warped.
+Standalone FastAPI service for identifying music clips and returning pixel-ready
+cover art. This repository root is the Belmo service root; set `API_TOKEN` in
+Belmo's secret environment settings. Cloudflare terminates HTTPS on port 443;
+forward requests to the container's `PORT` (default `8000`). The app listens on
+`0.0.0.0`.
 
-> Write a scene → make the sound → guess what you heard → laugh at the album.
+## Configuration
 
----
+| Variable | Default | Description |
+| --- | --- | --- |
+| `PORT` | `8000` | HTTP port inside the container |
+| `API_TOKEN` | empty | Required for protected routes; requests fail closed if unset |
+| `ALLOW_UNAUTH` | `0` | Set to exactly `1` only for local testing |
+| `SHAZAM_PROXY` | empty | Optional HTTP/SOCKS proxy passed to ShazamIO |
+| `MAX_AUDIO_BYTES` | `1048576` | Maximum streamed audio request size |
+| `RATE_LIMIT_PER_MIN` | `12` | Maximum identify requests per minute per service instance |
+| `DEFAULT_GRID` | `48` | Default pixel grid; must be a supported grid size |
+| `COVER_CACHE_TTL_SECONDS` | `3600` | Processed cover cache lifetime |
 
-## How to play
+`GET /health` is public and makes no network or dependency calls. All other
+routes require `Authorization: Bearer <API_TOKEN>`.
 
-1. **Lobby** — Create or join a room with a 6-letter code. Host starts (2–8 players).
-2. **Seed** — Everyone writes a quirky starting prompt into their own *album*.
-3. **Chain** — Books rotate. On audio turns you Foley the previous text (no speaking words). On text turns you listen and guess.
-4. **Showcase** — Host reveals each album step-by-step in a chat timeline: original → sound → guess → …
-5. **Game over** — Flip through every album, then wrap.
+## Endpoints
 
-### Chain length
+- `POST /debug/upload`: streams and counts a binary body without contacting
+  Shazam. It accepts chunked HTTP/1.1 bodies and enforces the audio size cap.
+- `POST /identify`: streams audio into memory up to the configured cap.
+  `format=pcm16` (default) accepts raw mono signed little-endian 16-bit PCM at
+  16 kHz and wraps it as WAV in memory; `format=auto` passes a WAV, MP3, M4A, or
+  OGG container to ShazamIO. Grid choices are `24,32,40,48,60,80,120,240`.
+  Saturation and contrast are clamped to `0.5..2.0`.
 
-| Players | Steps per album |
-|--------:|----------------:|
-| 2 | **3** (text → audio → guess) |
-| 3+ | equal to player count |
+`response=json` returns track metadata and theme only. `response=png` returns a
+240x320 preview (240x240 nearest-neighbor pixel cover plus an 80px theme bar).
+The default `response=binary` returns the following frame:
 
-Timers and max clip length live in [`server/src/config.ts`](server/src/config.ts).
+| Offset | Size | Meaning |
+| --- | --- | --- |
+| `0` | 4 bytes | ASCII magic `PXCV` |
+| `4` | 1 byte | Format version `0x01` |
+| `5` | 4 bytes | UTF-8 metadata byte length `N`, unsigned big-endian |
+| `9` | `N` bytes | UTF-8 JSON metadata |
+| `9 + N` | `pixelBytes` | Row-major RGB565 pixels |
 
----
+The JSON metadata includes `ok`, `trackId`, `title`, `artist`, `coverUrl`,
+`grid`, `encoding` (`rgb565be`), `pixelBytes`, `theme`, and `processingMs`.
+Each RGB565 pixel is two **big-endian** bytes (high byte first), suitable for
+ST7789/TFT_eSPI; total pixel bytes are exactly `grid * grid * 2`.
 
-## Features
+## Local run and tests
 
-- Simultaneous turns — nobody sits idle
-- Server-authoritative wall-clock timers
-- Safari / iOS audio MIME fallback (`webm;codecs=opus` → `mp4`)
-- Autoplay with **Tap to Play Sound** when the browser blocks audio
-- Timeout / disconnect placeholders so chains keep moving
-- Showcase feed that keeps earlier steps on screen
-
----
-
-## Tech stack
-
-| Layer | Stack |
-|-------|--------|
-| Client | React, Vite, TypeScript, Tailwind CSS v4, Framer Motion, Socket.io-client |
-| Server | Node.js, Express, Socket.io, Zod, in-memory `RoomManager` |
-| Data | Room state in memory; MongoDB optional (`ENABLE_MONGO=true`) |
-
----
-
-## Quick start
-
-**Requirements:** Node.js 20+
-
-```bash
-npm install
-cp server/.env.example server/.env
-npm run dev
+```sh
+python3.12 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements-dev.txt
+# Use a private local token, or set ALLOW_UNAUTH=1 only for local testing.
+export API_TOKEN='replace-with-a-local-test-token'
+uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}"
 ```
 
-- App: http://localhost:5173  
-- API / sockets: http://localhost:3001 (proxied through Vite as `/socket.io`)
+In another terminal:
 
-### Scripts
-
-| Command | What it does |
-|---------|----------------|
-| `npm run dev` | Client + server together |
-| `npm run build` | Production build |
-| `npm run start` | Run built server (also serves the built client) |
-| `npm run share` | Build, then run that server for a public tunnel |
-| `npm run seed` | Seed Mongo prompts (only if Mongo enabled) |
-
----
-
-## Play with friends online
-
-Microphone access needs **HTTPS** (or `localhost`). Plain `http://` tunnels block the mic.
-
-Use the built game, not the dev server. The dev server sends every source file separately, and a free tunnel makes each of those trips slow.
-
-```bash
-npm run share
+```sh
+source .venv/bin/activate
+pytest
 ```
 
-In a second terminal, tunnel the server port:
+Non-PCM recognition requires `ffmpeg`; the Docker image installs it. Build the
+standalone image from the repository root with `docker build -t pixel-cover-api .`.
 
-```bash
-ssh -p 443 -R0:localhost:3001 a.pinggy.io
+The CLI can check ShazamIO connectivity from the running container or its
+environment:
+
+```sh
+python scripts/test_shazam.py path/to/clip.wav
 ```
-
-Share the printed `https://….pinggy-free.link` (or `.pinggy.net`) URL and the room code.  
-Keep both terminals open; free Pinggy tunnels expire after ~60 minutes.
-
-Other options that sometimes work depending on your network: `cloudflared`, `localhost.run`, `localtunnel`. Avoid plain HTTP tunnels (e.g. `bore.pub`) if you need the microphone.
-
----
-
-## Project layout
-
-```
-game/
-├── client/          # React UI (lobby, turns, showcase)
-├── server/          # Socket.io game engine
-│   └── src/
-│       ├── config.ts
-│       ├── game/RoomManager.ts
-│       └── socket/
-└── package.json     # npm workspaces
-```
-
----
-
-## Config knobs
-
-Edit [`server/src/config.ts`](server/src/config.ts):
-
-| Key | Meaning |
-|-----|---------|
-| `initialPromptSeconds` | Time to write the opening scene |
-| `audioStepSeconds` | Audio-phase countdown |
-| `textStepSeconds` | Guess-phase countdown |
-| `audioRecordMaxMs` | Max recording length (milliseconds) |
-
-Start a **new room** after changing values.
-
----
-
-## License
-
-[MIT](LICENSE) © 2026 Yasin Jafari

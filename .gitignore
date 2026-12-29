@@ -1,8 +1,7 @@
-node_modules/
-dist/
-build/
+.venv/
+__pycache__/
+.pytest_cache/
 .env
-*.log
+.local-env/
 .DS_Store
-client/dist/
-server/dist/
+*.py[cod]

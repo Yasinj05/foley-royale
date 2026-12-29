@@ -1,38 +1,27 @@
-FROM node:22-bookworm-slim AS build
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
-COPY package.json package-lock.json ./
-COPY client/package.json client/package.json
-COPY server/package.json server/package.json
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
 
-RUN npm ci
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
-RUN npm run build
+COPY app ./app
+COPY scripts ./scripts
 
-FROM node:22-bookworm-slim
+RUN useradd --system --uid 10001 --create-home appuser \
+    && chown -R appuser:appuser /app
+USER appuser
 
-WORKDIR /app
-
-ENV NODE_ENV=production
-ENV PORT=3001
-
-COPY package.json package-lock.json ./
-COPY client/package.json client/package.json
-COPY server/package.json server/package.json
-
-RUN npm ci --omit=dev --workspace=server && npm cache clean --force
-
-COPY --from=build /app/server/dist server/dist
-COPY --from=build /app/client/dist client/dist
-
-RUN chown -R node:node /app
-USER node
-
-EXPOSE 3001
+EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3001) + '/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+    CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.getenv('PORT', '8000') + '/health', timeout=3).read()"]
 
-CMD ["npm", "run", "start"]
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
