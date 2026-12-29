@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 import json
+import logging
 import math
 import time
 from collections import deque
@@ -17,17 +18,27 @@ from app.config import ALLOWED_GRIDS, Settings
 from app.imaging import (
     MAX_COVER_BYTES,
     CoverCache,
-    CoverError,
+    CoverCacheEntry,
+    CoverDecodeError,
+    CoverFetchError,
+    FetchedCover,
     ProcessedCover,
-    extract_cover_url,
     fetch_cover,
     process_cover,
+    safe_cover_host,
 )
-from app.recognizer import recognize_audio
+from app.recognizer import (
+    CoverCandidate,
+    ItunesSearchError,
+    extract_cover_candidates,
+    recognize_audio,
+    search_itunes_covers,
+)
 
 
 MIN_AUDIO_BYTES = 1024
 SHAZAM_TIMEOUT_SECONDS = 20
+logger = logging.getLogger(__name__)
 
 
 class AudioTooLarge(Exception):
@@ -72,8 +83,13 @@ async def _read_limited_body(request: Request, max_bytes: int) -> bytes:
     return bytes(body)
 
 
-def _error(status_code: int, error: str) -> JSONResponse:
-    return JSONResponse({"ok": False, "error": error}, status_code=status_code)
+def _error(
+    status_code: int, error: str, reason: str | None = None
+) -> JSONResponse:
+    body: dict[str, object] = {"ok": False, "error": error}
+    if reason is not None:
+        body["reason"] = reason
+    return JSONResponse(body, status_code=status_code)
 
 
 def _parse_grid(value: str | None, default: int) -> int:
@@ -119,6 +135,7 @@ def _metadata(
     title: str,
     artist: str,
     cover_url: str,
+    cover_source: str,
     grid: int,
     processed: ProcessedCover,
     processing_ms: int,
@@ -129,6 +146,7 @@ def _metadata(
         "title": title,
         "artist": artist,
         "coverUrl": cover_url,
+        "coverSource": cover_source,
         "grid": grid,
         "encoding": "rgb565be",
         "pixelBytes": len(processed.pixels_rgb565),
@@ -142,6 +160,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings or Settings.from_env()
     app.state.recognizer = recognize_audio
     app.state.cover_fetcher = fetch_cover
+    app.state.itunes_searcher = search_itunes_covers
     app.state.cover_cache = CoverCache(app.state.settings.cover_cache_ttl_seconds)
     app.state.rate_limiter = SlidingWindowLimiter(
         app.state.settings.rate_limit_per_min
@@ -232,31 +251,188 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         track_id = str(track.get("key") or track.get("id") or "")
         title = track.get("title")
         artist = track.get("subtitle") or track.get("artist")
-        cover_url = extract_cover_url(track)
+        shazam_candidates, album_title = extract_cover_candidates(track)
         if not track_id or not isinstance(title, str) or not isinstance(artist, str):
             return _error(404, "no_match")
-        if not cover_url:
-            return _error(502, "cover_unavailable")
 
         cache_key = (track_id, grid, saturation, contrast)
-        processed = request.app.state.cover_cache.get(cache_key)
-        if processed is None:
-            try:
-                cover_data = await request.app.state.cover_fetcher(
-                    cover_url, max_bytes=MAX_COVER_BYTES
-                )
-                processed = await asyncio.to_thread(
-                    process_cover, cover_data, grid, saturation, contrast
-                )
-            except CoverError:
-                return _error(502, "cover_unavailable")
-            except Exception:
-                return _error(502, "cover_processing_failed")
-            request.app.state.cover_cache.put(cache_key, processed)
+        selected = request.app.state.cover_cache.get(cache_key)
+        if selected is None:
+            last_failure: tuple[str, str] | None = None
+            last_solid: CoverCacheEntry | None = None
 
+            async def process_candidate(
+                candidate: CoverCandidate,
+            ) -> CoverCacheEntry | None:
+                nonlocal last_failure, last_solid
+                try:
+                    fetched_cover = await request.app.state.cover_fetcher(
+                        candidate.url, max_bytes=MAX_COVER_BYTES
+                    )
+                except CoverFetchError as exc:
+                    logger.warning(
+                        "cover candidate skipped source=%s host=%s "
+                        "status=%s exception=%s content_type=%s reason=fetch_failed",
+                        candidate.source,
+                        exc.host,
+                        exc.status_code if exc.status_code is not None else "-",
+                        exc.exception_class or "-",
+                        exc.content_type,
+                    )
+                    last_failure = ("fetch", exc.reason)
+                    return None
+                except Exception as exc:
+                    logger.warning(
+                        "cover candidate skipped source=%s host=%s "
+                        "status=- exception=%s reason=fetch_failed",
+                        candidate.source,
+                        safe_cover_host(candidate.url),
+                        type(exc).__name__,
+                    )
+                    last_failure = ("fetch", "fetch_error")
+                    return None
+
+                if isinstance(fetched_cover, bytes):
+                    fetched_cover = FetchedCover(
+                        data=fetched_cover,
+                        final_url=candidate.url,
+                        content_type="unknown",
+                        status_code=200,
+                    )
+                if not isinstance(fetched_cover, FetchedCover):
+                    logger.warning(
+                        "cover candidate skipped source=%s host=%s "
+                        "status=- exception=TypeError reason=fetch_failed",
+                        candidate.source,
+                        safe_cover_host(candidate.url),
+                    )
+                    last_failure = ("fetch", "invalid_fetch_result")
+                    return None
+
+                try:
+                    processed = await asyncio.to_thread(
+                        process_cover,
+                        fetched_cover.data,
+                        grid,
+                        saturation,
+                        contrast,
+                    )
+                except CoverDecodeError as exc:
+                    logger.warning(
+                        "cover candidate skipped source=%s host=%s "
+                        "status=%s exception=%s content_type=%s reason=decode_failed",
+                        candidate.source,
+                        safe_cover_host(fetched_cover.final_url),
+                        fetched_cover.status_code,
+                        exc.exception_class or "-",
+                        fetched_cover.content_type,
+                    )
+                    last_failure = ("decode", exc.reason)
+                    return None
+                except Exception as exc:
+                    logger.warning(
+                        "cover candidate skipped source=%s host=%s "
+                        "status=%s exception=%s content_type=%s reason=decode_failed",
+                        candidate.source,
+                        safe_cover_host(fetched_cover.final_url),
+                        fetched_cover.status_code,
+                        type(exc).__name__,
+                        fetched_cover.content_type,
+                    )
+                    last_failure = ("decode", "processing_error")
+                    return None
+
+                entry = CoverCacheEntry(
+                    processed=processed,
+                    cover_url=fetched_cover.final_url,
+                    cover_source=candidate.source,
+                )
+                if processed.blank_or_solid:
+                    logger.warning(
+                        "cover candidate skipped source=%s host=%s "
+                        "status=%s reason=blank_solid",
+                        candidate.source,
+                        safe_cover_host(fetched_cover.final_url),
+                        fetched_cover.status_code,
+                    )
+                    last_solid = entry
+                    return None
+                return entry
+
+            for candidate in shazam_candidates:
+                selected = await process_candidate(candidate)
+                if selected is not None:
+                    break
+
+            if selected is None:
+                try:
+                    itunes_candidates = await request.app.state.itunes_searcher(
+                        artist, title, album_title
+                    )
+                except ItunesSearchError as exc:
+                    logger.warning(
+                        "itunes search failed host=itunes.apple.com "
+                        "exception=%s reason=%s",
+                        exc.exception_class or "-",
+                        exc.reason,
+                    )
+                    if last_failure is None:
+                        last_failure = ("fetch", f"itunes_{exc.reason}")
+                    itunes_candidates = []
+                except Exception as exc:
+                    logger.warning(
+                        "itunes search failed host=itunes.apple.com "
+                        "exception=%s reason=search_failed",
+                        type(exc).__name__,
+                    )
+                    if last_failure is None:
+                        last_failure = ("fetch", "itunes_search_failed")
+                    itunes_candidates = []
+
+                for candidate in itunes_candidates:
+                    selected = await process_candidate(candidate)
+                    if selected is not None:
+                        logger.info(
+                            "itunes fallback selected host=%s",
+                            safe_cover_host(candidate.url),
+                        )
+                        break
+
+            if selected is None and last_solid is not None:
+                selected = CoverCacheEntry(
+                    processed=last_solid.processed,
+                    cover_url=last_solid.cover_url,
+                    cover_source="shazam_fallback",
+                )
+                logger.warning(
+                    "solid cover fallback selected host=%s",
+                    safe_cover_host(last_solid.cover_url),
+                )
+
+            if selected is None:
+                if last_failure is None:
+                    return _error(502, "cover_fetch_failed", "missing_cover_url")
+                error, reason = last_failure
+                return _error(
+                    502,
+                    "cover_decode_failed" if error == "decode" else "cover_fetch_failed",
+                    reason,
+                )
+
+            request.app.state.cover_cache.put(cache_key, selected)
+
+        processed = selected.processed
+        cover_url = selected.cover_url
         processing_ms = round((time.monotonic() - started) * 1000)
         metadata = _metadata(
-            track_id, title, artist, cover_url, grid, processed, processing_ms
+            track_id,
+            title,
+            artist,
+            cover_url,
+            selected.cover_source,
+            grid,
+            processed,
+            processing_ms,
         )
         if response_mode == "json":
             return JSONResponse(metadata)

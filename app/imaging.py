@@ -8,26 +8,49 @@ import struct
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
-from PIL import Image, ImageCms, ImageDraw, ImageEnhance, ImageOps
+from PIL import Image, ImageCms, ImageDraw, ImageEnhance, ImageOps, ImageStat
 
 
 MAX_COVER_BYTES = 5 * 1024 * 1024
 MAX_IMAGE_PIXELS = 20_000_000
-_DIMENSIONS_RE = re.compile(r"/(\d{2,5})x(\d{2,5})(?:bb|[^/]*)", re.IGNORECASE)
-_FALLBACK_COLORS = (
-    (255, 75, 110),
-    (70, 145, 255),
-    (255, 190, 45),
-    (65, 210, 165),
-    (190, 100, 255),
-)
+MAX_COVER_REDIRECTS = 5
+ARTWORK_USER_AGENT = "Mozilla/5.0 (compatible; PixelCoverAPI/1.0)"
 
 
-class CoverError(ValueError):
-    pass
+class CoverFetchError(ValueError):
+    def __init__(
+        self,
+        reason: str,
+        *,
+        host: str = "unknown",
+        status_code: int | None = None,
+        content_type: str = "unknown",
+        exception_class: str | None = None,
+    ) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.host = host
+        self.status_code = status_code
+        self.content_type = content_type
+        self.exception_class = exception_class
+
+
+class CoverDecodeError(ValueError):
+    def __init__(self, reason: str, exception_class: str | None = None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.exception_class = exception_class
+
+
+@dataclass(frozen=True)
+class FetchedCover:
+    data: bytes
+    final_url: str
+    content_type: str
+    status_code: int
 
 
 @dataclass(frozen=True)
@@ -35,94 +58,194 @@ class ProcessedCover:
     pixels_rgb565: bytes
     theme: dict[str, str]
     preview_png: bytes
+    blank_or_solid: bool = False
 
 
-def extract_cover_url(track: dict[str, object]) -> str | None:
-    candidates: list[tuple[int, int, str]] = []
-
-    def visit(value: object, key_name: str = "") -> None:
-        if isinstance(value, dict):
-            for key, child in value.items():
-                visit(child, str(key).lower())
-        elif isinstance(value, list):
-            for child in value:
-                visit(child, key_name)
-        elif (
-            isinstance(value, str)
-            and value.startswith("https://")
-            and any(term in key_name for term in ("cover", "art", "image"))
-        ):
-            dimensions = _DIMENSIONS_RE.search(urlsplit(value).path)
-            area = (
-                int(dimensions.group(1)) * int(dimensions.group(2))
-                if dimensions
-                else 0
-            )
-            quality = 1 if "hq" in key_name or "high" in key_name else 0
-            candidates.append((area, quality, value))
-
-    visit(track)
-    if not candidates:
-        return None
-    return max(candidates)[2]
+@dataclass(frozen=True)
+class CoverCacheEntry:
+    processed: ProcessedCover
+    cover_url: str
+    cover_source: str
 
 
-def _validate_cover_url(url: str) -> None:
-    parsed = urlsplit(url)
-    if parsed.scheme != "https" or not parsed.hostname:
-        raise CoverError("cover URL must use HTTPS")
+def safe_cover_host(url: str) -> str:
+    try:
+        hostname = urlsplit(url).hostname or "unknown"
+    except ValueError:
+        return "invalid"
+    return re.sub(r"[^A-Za-z0-9.:-]", "_", hostname)[:253] or "unknown"
+
+
+def _safe_content_type(value: str | None) -> str:
+    content_type = (value or "").split(";", 1)[0].strip().lower()
+    if re.fullmatch(r"[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+", content_type):
+        return content_type
+    return "unknown"
+
+
+def _validate_cover_url(url: str) -> str:
+    try:
+        parsed = urlsplit(url)
+    except ValueError as exc:
+        raise CoverFetchError(
+            "invalid_url",
+            host="invalid",
+            exception_class=type(exc).__name__,
+        ) from exc
+    hostname = parsed.hostname
+    host = safe_cover_host(url)
+    if parsed.scheme.lower() != "https" or not hostname:
+        raise CoverFetchError("https_required", host=host)
     if parsed.username is not None or parsed.password is not None:
-        raise CoverError("cover URL credentials are not allowed")
-    hostname = parsed.hostname.rstrip(".").lower()
+        raise CoverFetchError("credentials_not_allowed", host=host)
+    hostname = hostname.rstrip(".").lower()
     if hostname == "localhost" or hostname.endswith(".localhost"):
-        raise CoverError("local cover URLs are not allowed")
+        raise CoverFetchError("private_address", host="blocked")
     try:
         address = ipaddress.ip_address(hostname)
     except ValueError:
         address = None
     if address is not None and not address.is_global:
-        raise CoverError("private cover addresses are not allowed")
+        raise CoverFetchError("private_address", host="blocked")
     try:
         parsed.port
     except ValueError as exc:
-        raise CoverError("invalid cover URL port") from exc
+        raise CoverFetchError(
+            "invalid_url",
+            host=host,
+            exception_class=type(exc).__name__,
+        ) from exc
+    return host
 
 
-async def fetch_cover(url: str, max_bytes: int = MAX_COVER_BYTES) -> bytes:
-    _validate_cover_url(url)
+async def fetch_cover(
+    url: str,
+    max_bytes: int = MAX_COVER_BYTES,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> FetchedCover:
+    current_url = url
+    host = _validate_cover_url(current_url)
     timeout = httpx.Timeout(10.0, connect=10.0)
     try:
         async with asyncio.timeout(10.0):
             async with httpx.AsyncClient(
-                timeout=timeout, follow_redirects=False, trust_env=False
+                timeout=timeout,
+                follow_redirects=False,
+                trust_env=False,
+                headers={"User-Agent": ARTWORK_USER_AGENT},
+                transport=transport,
             ) as client:
-                async with client.stream("GET", url) as response:
-                    if response.status_code != 200:
-                        raise CoverError("cover server returned an error")
-                    content_length = response.headers.get("content-length")
-                    if content_length:
-                        try:
-                            if int(content_length) > max_bytes:
-                                raise CoverError("cover is too large")
-                        except ValueError as exc:
-                            raise CoverError("invalid cover content length") from exc
-                    content_type = response.headers.get("content-type", "").split(
-                        ";", 1
-                    )[0]
-                    if not content_type.lower().startswith("image/"):
-                        raise CoverError("cover response is not an image")
-                    body = bytearray()
-                    async for chunk in response.aiter_bytes():
-                        if len(body) + len(chunk) > max_bytes:
-                            raise CoverError("cover is too large")
-                        body.extend(chunk)
-                    return bytes(body)
-    except CoverError:
+                for redirect_count in range(MAX_COVER_REDIRECTS + 1):
+                    host = _validate_cover_url(current_url)
+                    async with client.stream("GET", current_url) as response:
+                        status_code = response.status_code
+                        content_type = _safe_content_type(
+                            response.headers.get("content-type")
+                        )
+                        if status_code in {301, 302, 303, 307, 308}:
+                            location = response.headers.get("location")
+                            if not location:
+                                raise CoverFetchError(
+                                    "redirect_missing_location",
+                                    host=host,
+                                    status_code=status_code,
+                                    content_type=content_type,
+                                )
+                            if redirect_count >= MAX_COVER_REDIRECTS:
+                                raise CoverFetchError(
+                                    "redirect_limit",
+                                    host=host,
+                                    status_code=status_code,
+                                    content_type=content_type,
+                                )
+                            try:
+                                next_url = urljoin(current_url, location)
+                            except ValueError as exc:
+                                raise CoverFetchError(
+                                    "invalid_redirect",
+                                    host=host,
+                                    status_code=status_code,
+                                    content_type=content_type,
+                                    exception_class=type(exc).__name__,
+                                ) from exc
+                            try:
+                                _validate_cover_url(next_url)
+                            except CoverFetchError as exc:
+                                exc.status_code = status_code
+                                exc.content_type = content_type
+                                raise
+                            current_url = next_url
+                            continue
+                        if status_code != 200:
+                            raise CoverFetchError(
+                                f"http_{status_code}",
+                                host=host,
+                                status_code=status_code,
+                                content_type=content_type,
+                            )
+                        if not content_type.startswith("image/"):
+                            raise CoverFetchError(
+                                "not_an_image",
+                                host=host,
+                                status_code=status_code,
+                                content_type=content_type,
+                            )
+                        content_length = response.headers.get("content-length")
+                        if content_length:
+                            try:
+                                declared_size = int(content_length)
+                            except ValueError as exc:
+                                raise CoverFetchError(
+                                    "invalid_content_length",
+                                    host=host,
+                                    status_code=status_code,
+                                    content_type=content_type,
+                                ) from exc
+                            if declared_size > max_bytes:
+                                raise CoverFetchError(
+                                    "too_large",
+                                    host=host,
+                                    status_code=status_code,
+                                    content_type=content_type,
+                                )
+                        body = bytearray()
+                        async for chunk in response.aiter_bytes():
+                            if len(body) + len(chunk) > max_bytes:
+                                raise CoverFetchError(
+                                    "too_large",
+                                    host=host,
+                                    status_code=status_code,
+                                    content_type=content_type,
+                                )
+                            body.extend(chunk)
+                        return FetchedCover(
+                            data=bytes(body),
+                            final_url=current_url,
+                            content_type=content_type,
+                            status_code=status_code,
+                        )
+        raise CoverFetchError("redirect_limit", host=host)
+    except CoverFetchError:
         raise
     except TimeoutError as exc:
-        raise CoverError("cover download timed out") from exc
+        raise CoverFetchError(
+            "timeout",
+            host=host,
+            exception_class=type(exc).__name__,
+        ) from exc
+    except httpx.TimeoutException as exc:
+        raise CoverFetchError(
+            "timeout",
+            host=host,
+            exception_class=type(exc).__name__,
+        ) from exc
     except httpx.HTTPError as exc:
-        raise CoverError("cover download failed") from exc
+        raise CoverFetchError(
+            "network_error",
+            host=host,
+            exception_class=type(exc).__name__,
+        ) from exc
 
 
 def _rgb_distance(first: tuple[int, int, int], second: tuple[int, int, int]) -> float:
@@ -141,14 +264,26 @@ def _vibrance(color: tuple[int, int, int]) -> float:
     return saturation * (0.65 + maximum * 0.35)
 
 
-def _pick_fallback(
-    excluded: list[tuple[int, int, int]],
-) -> tuple[int, int, int]:
-    for candidate in _FALLBACK_COLORS:
-        if all(_rgb_distance(candidate, color) >= 70 for color in excluded):
-            return candidate
+def _tone_variants(color: tuple[int, int, int]) -> list[tuple[int, int, int]]:
+    variants = []
+    for blend in (0.25, 0.5, 0.75):
+        variants.append(
+            tuple(round(component + (255 - component) * blend) for component in color)
+        )
+        variants.append(tuple(round(component * (1 - blend)) for component in color))
+    return list(dict.fromkeys(variants))
+
+
+def _derived_color(excluded: list[tuple[int, int, int]]) -> tuple[int, int, int]:
+    candidates = [
+        color
+        for color in _tone_variants(excluded[0])
+        if color not in excluded
+    ]
+    if not candidates:
+        return tuple(255 - component for component in excluded[0])
     return max(
-        _FALLBACK_COLORS,
+        candidates,
         key=lambda candidate: min(
             _rgb_distance(candidate, color) for color in excluded
         ),
@@ -167,6 +302,11 @@ def extract_theme(image: Image.Image) -> dict[str, str]:
         colors = [(1, (0, 0, 0))]
 
     bg = max(colors, key=lambda item: item[0])[1]
+    distinct = [
+        (count, color)
+        for count, color in colors
+        if _rgb_distance(color, bg) >= 55
+    ]
     vibrant = [
         (count, color)
         for count, color in colors
@@ -177,15 +317,23 @@ def extract_theme(image: Image.Image) -> dict[str, str]:
         reverse=True,
     )
 
-    accent = vibrant[0][1] if vibrant else _pick_fallback([bg])
+    if vibrant:
+        accent = vibrant[0][1]
+    elif distinct:
+        accent = max(distinct, key=lambda item: (item[0], _rgb_distance(item[1], bg)))[
+            1
+        ]
+    else:
+        accent = _derived_color([bg])
+    secondary_candidates = vibrant or distinct
     secondary = next(
         (
             color
-            for _, color in vibrant
+            for _, color in secondary_candidates
             if _rgb_distance(color, bg) >= 55
             and _rgb_distance(color, accent) >= 55
         ),
-        _pick_fallback([bg, accent]),
+        _derived_color([bg, accent]),
     )
 
     bar_bg = tuple(round(component * 0.68) for component in bg)
@@ -216,19 +364,54 @@ def _rgb888_to_rgb565be(image: Image.Image) -> bytes:
     return bytes(output)
 
 
+def is_blank_or_solid_cover(image: Image.Image) -> bool:
+    rgb_image = image.convert("RGB")
+    pixel_count = rgb_image.width * rgb_image.height
+    if pixel_count == 0:
+        return True
+    colors = rgb_image.getcolors(maxcolors=pixel_count)
+    if not colors:
+        return False
+    dominant_count, dominant_color = max(colors)
+    dominant_ratio = dominant_count / pixel_count
+    channel_deviation = max(ImageStat.Stat(rgb_image).stddev)
+    near_endpoint = max(dominant_color) <= 2 or min(dominant_color) >= 253
+    if near_endpoint and dominant_ratio >= 0.995:
+        return True
+    return (
+        dominant_ratio >= 0.995 and channel_deviation <= 3.0
+    ) or channel_deviation <= 0.75
+
+
 def _convert_to_srgb(source: Image.Image) -> Image.Image:
+    has_alpha = "A" in source.getbands() or "transparency" in source.info
+    alpha = source.convert("RGBA").getchannel("A") if has_alpha else None
+    if alpha is not None and alpha.getextrema() == (0, 0):
+        raise CoverDecodeError("fully_transparent", "TransparentImage")
+
     profile_data = source.info.get("icc_profile")
-    if not profile_data:
-        return source.convert("RGB")
-    if source.mode not in {"RGB", "CMYK", "L"}:
-        source = source.convert("RGB")
-    profile = ImageCms.ImageCmsProfile(io.BytesIO(profile_data))
-    return ImageCms.profileToProfile(
-        source,
-        profile,
-        ImageCms.createProfile("sRGB"),
-        outputMode="RGB",
+    color_source = (
+        source
+        if source.mode in {"RGB", "CMYK", "L"}
+        else source.convert("RGB")
     )
+    if profile_data:
+        profile = ImageCms.ImageCmsProfile(io.BytesIO(profile_data))
+        srgb = ImageCms.profileToProfile(
+            color_source,
+            profile,
+            ImageCms.createProfile("sRGB"),
+            outputMode="RGB",
+        )
+    else:
+        srgb = color_source.convert("RGB")
+
+    if alpha is None:
+        return srgb
+    foreground = srgb.convert("RGBA")
+    foreground.putalpha(alpha)
+    background = Image.new("RGBA", foreground.size, (16, 16, 16, 255))
+    return Image.alpha_composite(background, foreground).convert("RGB")
 
 
 def process_cover(
@@ -237,22 +420,31 @@ def process_cover(
     try:
         with Image.open(io.BytesIO(image_data)) as source:
             if source.width * source.height > MAX_IMAGE_PIXELS:
-                raise CoverError("cover dimensions are too large")
+                raise CoverDecodeError("image_too_large", "ImageDimensions")
             cover = ImageOps.fit(
                 _convert_to_srgb(source),
                 (grid, grid),
                 method=Image.Resampling.LANCZOS,
                 centering=(0.5, 0.5),
             )
-    except CoverError:
+    except CoverDecodeError:
         raise
     except Exception as exc:
-        raise CoverError("cover image is invalid") from exc
+        raise CoverDecodeError("invalid_image", type(exc).__name__) from exc
 
+    blank_or_solid = is_blank_or_solid_cover(cover)
+    original_cover = cover.copy()
     cover = ImageEnhance.Color(cover).enhance(saturation)
     cover = ImageEnhance.Contrast(cover).enhance(contrast)
-    theme = extract_theme(cover)
     pixels_rgb565 = _rgb888_to_rgb565be(cover)
+    if not any(pixels_rgb565) and any(maximum > 0 for _, maximum in original_cover.getextrema()):
+        red, green, blue = original_cover.split()
+        red = red.point(lambda value: max(8, value) if value else 0)
+        green = green.point(lambda value: max(4, value) if value else 0)
+        blue = blue.point(lambda value: max(8, value) if value else 0)
+        cover = Image.merge("RGB", (red, green, blue))
+        pixels_rgb565 = _rgb888_to_rgb565be(cover)
+    theme = extract_theme(cover)
 
     preview = Image.new("RGB", (240, 320), theme["barBg"])
     preview_cover = cover.resize((240, 240), Image.Resampling.NEAREST)
@@ -263,7 +455,7 @@ def process_cover(
         draw.rectangle((20 + index * 52, 260, 55 + index * 52, 295), fill=color)
     output = io.BytesIO()
     preview.save(output, format="PNG")
-    return ProcessedCover(pixels_rgb565, theme, output.getvalue())
+    return ProcessedCover(pixels_rgb565, theme, output.getvalue(), blank_or_solid)
 
 
 class CoverCache:
@@ -271,12 +463,12 @@ class CoverCache:
         self.ttl_seconds = ttl_seconds
         self.max_entries = max_entries
         self._items: OrderedDict[
-            tuple[str, int, float, float], tuple[float, ProcessedCover]
+            tuple[str, int, float, float], tuple[float, CoverCacheEntry]
         ] = OrderedDict()
 
     def get(
         self, key: tuple[str, int, float, float]
-    ) -> ProcessedCover | None:
+    ) -> CoverCacheEntry | None:
         now = time.monotonic()
         cached = self._items.get(key)
         if cached is None:
@@ -289,7 +481,7 @@ class CoverCache:
         return result
 
     def put(
-        self, key: tuple[str, int, float, float], value: ProcessedCover
+        self, key: tuple[str, int, float, float], value: CoverCacheEntry
     ) -> None:
         now = time.monotonic()
         for expired_key in [

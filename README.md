@@ -56,7 +56,10 @@ The default `response=binary` returns the following frame:
 | `9 + N` | `pixelBytes` | Row-major RGB565 pixels |
 
 The JSON metadata includes `ok`, `trackId`, `title`, `artist`, `coverUrl`,
-`grid`, `encoding` (`rgb565be`), `pixelBytes`, `theme`, and `processingMs`.
+`coverSource` (`shazam`, `itunes`, or `shazam_fallback`), `grid`, `encoding`
+(`rgb565be`), `pixelBytes`, `theme`, and `processingMs`. Solid Shazam artwork
+is skipped in favor of matching iTunes artwork when available; if every valid
+candidate is solid, the last candidate is explicitly marked `shazam_fallback`.
 Each RGB565 pixel is two **big-endian** bytes (high byte first), suitable for
 ST7789/TFT_eSPI; total pixel bytes are exactly `grid * grid * 2`.
 
