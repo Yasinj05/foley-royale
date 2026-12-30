@@ -93,6 +93,9 @@
       content: ""; position: absolute; inset: 0; pointer-events: none;
       background: linear-gradient(132deg, #ffe9bd1c, transparent 37%, #fff0 72%, #ffd9a212), repeating-linear-gradient(0deg, #0002 0 1px, transparent 1px 3px);
     }
+    #screen-frame.fine-grid::after {
+      background: linear-gradient(132deg, #ffe9bd0a, transparent 37%, transparent 72%, #ffd9a208);
+    }
     .physical-tooltip { position: absolute; z-index: 5; width: max-content; max-width: min(320px, 94%); padding: 9px 11px; background: #111815f5; border: 1px solid #628473; border-radius: 7px; box-shadow: 0 5px 20px #000a; color: #e5f1eb; font: 10px/1.6 var(--mono); pointer-events: none; }
     .part { cursor: help; }
     .wire { transition: opacity .17s, filter .17s; }
@@ -140,6 +143,10 @@
     .field + .field { margin-top: 6px; }
     #token-status { margin: 7px 0 0; color: var(--muted); font-size: 10px; }
     #led-brightness { display: block; width: 100%; accent-color: #8ee0c4; height: 12px; margin: 2px 0 1px; }
+    .cover-grid { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line); }
+    .cover-grid label { font-size: 11px; font-weight: 650; white-space: nowrap; }
+    .cover-grid select { max-width: 66%; font-size: 11px; padding: 3px 5px; }
+    #cover-grid-readout { display: block; margin-top: 4px; color: var(--muted); font: 10px var(--mono); }
     .test-buttons { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: 4px; }
     .test-buttons button { padding: 5px 0; font-size: 11px; border: 1px solid #ffffff23; background: #131b18; border-radius: 15px; }
     .test-buttons button[aria-pressed="true"] { background: #2b453c; border-color: #578b77; }
@@ -381,6 +388,13 @@
         <section>
           <div class="section-top"><h2><label for="led-brightness">WS2812 LED Ring</label></h2><output id="brightness-value">18%</output></div>
           <input id="led-brightness" type="range" min="10" max="100" value="18" aria-label="WS2812 LED brightness">
+          <div class="cover-grid">
+            <div class="section-top">
+              <label for="cover-grid">Cover Grid</label>
+              <select id="cover-grid" aria-describedby="cover-grid-readout"></select>
+            </div>
+            <output id="cover-grid-readout" for="cover-grid" aria-live="polite"></output>
+          </div>
         </section>
         <section>
           <h2>Test States</h2>
@@ -426,7 +440,11 @@
     const CAPTURE_SAMPLES = CAPTURE_SECONDS * SAMPLE_RATE;
     const UPLOAD_CODEC = "mulaw";
     const CHUNK_BYTES = 12288;
-    const PIXEL_GRID = 32;
+    const COVER_SIZE = 128;
+    const DEFAULT_COVER_GRID = 32;
+    const LIVE_COVER_GRIDS = [24, 32, 40, 48, 60, 80, 120, 240]; // app/config.py ALLOWED_GRIDS
+    const DEMO_ONLY_GRIDS = [64, 128];
+    const coverGrid = $("cover-grid");
     const CHUNK_TIMEOUT_MS = 4500;
     const RESULT_TIMEOUT_MS = 30000;
     const MAX_CHUNK_RETRIES = 3;
@@ -447,16 +465,16 @@
     let startedAt = 0;
     let elapsedTimer = 0;
     let currentSession = "";
+    let captureGrid = DEFAULT_COVER_GRID;
     let recentTheme = { accent: "#ff6b7d", secondary: "#69a8ff", bg: "#10141c", barBg: "#0a0d12", text: "#f4f4f6" };
     let loadedFrame = null;
+    let demoArtwork = null;
     let visualFrame = 0;
     let visualMode = "";
     let resumeReveal = null;
     let stateStartedAt = 0;
     let lastScreenFrameAt = 0;
-    let revealStartedAt = 0;
     let marqueeEpoch = 0;
-    let revealedPixelCount = 0;
     let uploadSequence = 0;
     let uploadWaiting = false;
     let finalUploadStartedAt = 0;
@@ -995,6 +1013,7 @@
         IDENTIFYING: "Identifying...", DISPLAY: "Matched", ERROR: errorLabel
       };
       $("desk-status").textContent = labels[value];
+      if (changed || value === "DISPLAY") updateCoverGridReadout();
       if (changed && value !== "DISPLAY") startStateAnimation();
       else renderRing(now);
     }
@@ -1003,51 +1022,113 @@
       for (const button of demoButtons) button.setAttribute("aria-pressed", String(button.dataset.demo === mode));
     }
 
-    function makeDemoFrame() {
-      const grid = 32;
-      const palette = ["#111827", "#ff5a61", "#ffc857", "#46d9a0", "#4895ef", "#f7f3e8"];
-      const rgba = new Uint8ClampedArray(grid * grid * 4);
-      const pixelCanvas = document.createElement("canvas");
-      pixelCanvas.width = pixelCanvas.height = grid;
-      const pixelContext = pixelCanvas.getContext("2d");
-      const image = pixelContext.createImageData(grid, grid);
-      for (let y = 0; y < grid; y++) {
-        for (let x = 0; x < grid; x++) {
-          let color = y < 20 ? palette[0] : "#183449";
-          if (y < 16 && (x * 13 + y * 19) % 53 === 0) color = palette[5];
-          if ((x - 20) ** 2 + (y - 12) ** 2 < 45) color = y < 12 ? palette[2] : y % 3 === 0 ? palette[1] : "#f18d5c";
-          if (y >= 20 - Math.max(0, 8 - Math.abs(x - 9), 5 - Math.abs(x - 27))) {
-            color = y < 20 ? "#24395b" : y % 3 === 0 ? palette[4] : "#1a3049";
+    function formatGridPitch(grid) {
+      const pitch = COVER_SIZE / grid;
+      return Number.isInteger(pitch) ? `${pitch}×${pitch} px` : `~${Number(pitch.toFixed(1))} px`;
+    }
+
+    function initializeCoverGrid() {
+      const grids = [...LIVE_COVER_GRIDS, ...DEMO_ONLY_GRIDS].sort((a, b) => a - b);
+      for (const grid of grids) {
+        const pitch = COVER_SIZE / grid;
+        const label = pitch === 1 ? "1px native" : Number.isInteger(pitch)
+          ? `${pitch}px exact` : `~${Number(pitch.toFixed(1))}px`;
+        const demoLabel = DEMO_ONLY_GRIDS.includes(grid) ? " · offline" : "";
+        coverGrid.add(new Option(`${grid} (${label}${demoLabel})`, String(grid)));
+      }
+      coverGrid.value = String(DEFAULT_COVER_GRID);
+    }
+
+    function updateCoverGridReadout() {
+      const selection = Number(coverGrid.value);
+      const frame = activeState === "DISPLAY" ? loadedFrame : null;
+      const grid = frame?.grid ?? selection;
+      const prefix = frame ? `${frame.offline ? "Demo" : "Live"} ${grid}×${grid} · ` : "";
+      const suffix = DEMO_ONLY_GRIDS.includes(selection) && !frame?.offline ? " · Offline only" : "";
+      const kib = Number((grid * grid * 2 / 1024).toFixed(1));
+      const readout = `${prefix}${formatGridPitch(grid)} · ${kib} KiB${suffix}`;
+      if ($("cover-grid-readout").textContent !== readout) $("cover-grid-readout").textContent = readout;
+      $("screen-frame").classList.toggle("fine-grid", Boolean(frame && grid >= 64));
+    }
+
+    function createDemoArtwork() {
+      const artwork = document.createElement("canvas");
+      artwork.width = artwork.height = COVER_SIZE;
+      const art = artwork.getContext("2d", { alpha: false });
+      const image = art.createImageData(COVER_SIZE, COVER_SIZE);
+
+      for (let y = 0; y < COVER_SIZE; y++) {
+        for (let x = 0; x < COVER_SIZE; x++) {
+          let color = y < 56 ? 0x111827 + (Math.floor(y / 7) << 16) : 0x252449;
+          const star = (x * 67 + y * 97 + x * y * 7) % 257;
+          if (y < 58 && star < 3) color = star === 0 ? 0xffedc8 : 0x8aa6cd;
+          if ((x - 85) ** 2 + (y - 44) ** 2 < 26 ** 2) {
+            color = y < 43 ? 0xffc857 : y % 6 < 2 ? 0x813756 : 0xff735f;
           }
-          if (y >= 22 && Math.abs(x - 15.5) <= (y - 20) * .85) color = "#131923";
-          if (y >= 23 && y % 3 !== 0 && (x === 15 || x === 16)) color = palette[2];
-          if ((y === 23 && (x === 3 || x === 26)) || (y === 27 && (x === 5 || x === 28))) color = palette[3];
-          const match = /^#([0-9a-f]{6})$/i.exec(color);
-          const rgb = Number.parseInt(match[1], 16), offset = (y * grid + x) * 4;
-          rgba[offset] = rgb >> 16; rgba[offset + 1] = (rgb >> 8) & 255;
-          rgba[offset + 2] = rgb & 255; rgba[offset + 3] = 255;
+
+          const mountain = 80 - Math.max(0, 35 - Math.abs(x - 33), 24 - Math.abs(x - 108) * 1.2);
+          if (y >= mountain) color = y - mountain <= 1 ? 0x645591 : 0x24395b;
+          const ridge = 87 - Math.max(0, 25 - Math.abs(x - 9) * .8, 12 - Math.abs(x - 91));
+          if (y >= ridge) color = y - ridge < 2 ? 0x455990 : 0x183449;
+          if (y >= 85) {
+            const depth = y - 84;
+            const roadEdge = Math.abs(x - (61 + (depth >> 3))) - (2 + depth * .64);
+            if (roadEdge <= 0) {
+              color = roadEdge > -2 ? 0xd65e59 : 0x151b2a;
+              if (Math.abs(x - (61 + (depth >> 3))) < 1 + depth / 32 && Math.floor(Math.sqrt(depth) * 2.4) % 3 !== 0) {
+                color = 0xffd47b;
+              }
+            } else if ((y * 13 + x * 7) % 113 === 0) {
+              color = 0x46d9a0;
+            }
+          }
+
+          const offset = (y * COVER_SIZE + x) * 4;
+          image.data[offset] = color >> 16;
+          image.data[offset + 1] = (color >> 8) & 255;
+          image.data[offset + 2] = color & 255;
+          image.data[offset + 3] = 255;
         }
       }
-      const colors = new Set();
-      for (let i = 0; i < rgba.length; i += 4) colors.add((rgba[i] << 16) | (rgba[i + 1] << 8) | rgba[i + 2]);
-      image.data.set(rgba);
-      pixelContext.putImageData(image, 0, 0);
+      art.putImageData(image, 0, 0);
+      return artwork;
+    }
+
+    function showDemoCover() {
+      const grid = Number(coverGrid.value);
+      demoArtwork ??= createDemoArtwork();
+      const sample = document.createElement("canvas");
+      sample.width = sample.height = grid;
+      const sampleContext = sample.getContext("2d", { willReadFrequently: true });
+      sampleContext.imageSmoothingQuality = "high";
+      sampleContext.drawImage(demoArtwork, 0, 0, grid, grid);
+      const { data } = sampleContext.getImageData(0, 0, grid, grid);
+      const pixels = new Uint8Array(grid * grid * 2);
+      for (let i = 0; i < grid * grid; i++) {
+        const offset = i * 4;
+        const rgb565 = ((data[offset] >> 3) << 11) | ((data[offset + 1] >> 2) << 5) | (data[offset + 2] >> 3);
+        pixels[i * 2] = rgb565 >> 8;
+        pixels[i * 2 + 1] = rgb565 & 255;
+      }
       const metadata = {
-        ok: true, trackId: "offline-demo", title: "NEON NIGHT DRIVE — EXTENDED MIX",
-        artist: "THE PIXEL ENSEMBLE", coverSource: "demo", grid,
+        trackId: "offline-demo", title: "NEON NIGHT DRIVE — EXTENDED MIX",
+        artist: "THE PIXEL ENSEMBLE", coverSource: "Offline demo", grid,
         theme: { bg: "#111827", barBg: "#090d14", accent: "#ff5a61", secondary: "#4895ef", text: "#f7f3e8" }
       };
-      loadedFrame = { metadata, grid, rgba, pixelCanvas, unique565: colors.size };
-      recentTheme = metadata.theme;
-      $("track-title").textContent = metadata.title;
-      $("track-artist").textContent = metadata.artist;
-      $("track-id").textContent = "trackId offline-demo";
-      $("cover-source").textContent = "offline demo";
-      $("unique-colors").textContent = String(colors.size);
-      $("frame-size").textContent = "offline · 32×32";
-      addSwatches(metadata.theme);
-      $("replay-reveal").disabled = false;
+      showCover(metadata, grid, pixels);
     }
+
+    function changeCoverGrid() {
+      if (activeState === "DISPLAY" && loadedFrame?.offline) {
+        showDemoCover();
+        return;
+      }
+      cancelVisualLoops();
+      resumeReveal = null;
+      updateCoverGridReadout();
+      redrawCurrentScreen();
+    }
+
     function previewDemoState(mode) {
       if (running) {
         setNote("Finish or cancel the active capture before previewing hardware states.", true);
@@ -1075,8 +1156,16 @@
         setState("ERROR", "Offline API error preview", true, "API Error");
         return;
       }
-      if (!loadedFrame) makeDemoFrame();
-      setState("DISPLAY", "Matched · offline preview");
+      showDemoCover();
+    }
+
+    function replayReveal() {
+      if (!loadedFrame) {
+        previewDemoState("match");
+        return;
+      }
+      markDemo(loadedFrame.offline ? "match" : null);
+      setState("DISPLAY", loadedFrame.offline ? "Matched · offline preview" : "Matched · PXCV frame received");
       revealLoadedCover();
     }
     function setNote(text, error = false) {
@@ -1204,7 +1293,7 @@
       cancelVisualLoops();
       visualMode = "reveal";
       const { grid, rgba, pixelCanvas } = loadedFrame;
-      revealStartedAt = performance.now();
+      const revealStartedAt = performance.now();
       marqueeEpoch = revealStartedAt;
       const duration = 570;
       const workingCanvas = document.createElement("canvas");
@@ -1212,31 +1301,33 @@
       const workingContext = workingCanvas.getContext("2d");
       workingContext.imageSmoothingEnabled = false;
       const workingImage = workingContext.createImageData(grid, grid);
+      const workingPixels = new Uint32Array(workingImage.data.buffer);
+      const coverPixels = new Uint32Array(rgba.buffer);
       const revealOrder = new Uint32Array(grid * grid);
       for (let i = 0; i < revealOrder.length; i++) revealOrder[i] = i;
       for (let i = revealOrder.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
-        [revealOrder[i], revealOrder[j]] = [revealOrder[j], revealOrder[i]];
+        const cell = revealOrder[i];
+        revealOrder[i] = revealOrder[j];
+        revealOrder[j] = cell;
       }
-      revealedPixelCount = 0;
+      let revealedPixelCount = 0;
       drawMatchedScene(revealStartedAt, workingCanvas, 0);
       const drawReveal = (time) => {
         visualFrame = 0;
         visualMode = "reveal";
         if (time - lastLedPaint >= 70) renderRing(time);
         const rawProgress = Math.min(1, (time - revealStartedAt) / duration);
-        const target = Math.floor(grid * grid * easeProgress(rawProgress));
-        for (; revealedPixelCount < target; revealedPixelCount++) {
-          const pixel = revealOrder[revealedPixelCount];
-          const offset = pixel * 4;
-          workingImage.data[offset] = rgba[offset];
-          workingImage.data[offset + 1] = rgba[offset + 1];
-          workingImage.data[offset + 2] = rgba[offset + 2];
-          workingImage.data[offset + 3] = 255;
-        }
-        workingContext.putImageData(workingImage, 0, 0);
-        drawMatchedScene(time, workingCanvas, easeProgress((rawProgress - .12) / .55));
         if (rawProgress < 1) {
+          const target = Math.floor(revealOrder.length * easeProgress(rawProgress));
+          if (target > revealedPixelCount) {
+            for (; revealedPixelCount < target; revealedPixelCount++) {
+              const pixel = revealOrder[revealedPixelCount];
+              workingPixels[pixel] = coverPixels[pixel];
+            }
+            workingContext.putImageData(workingImage, 0, 0);
+          }
+          drawMatchedScene(time, workingCanvas, easeProgress((rawProgress - .12) / .55));
           visualFrame = requestAnimationFrame(drawReveal);
           return;
         }
@@ -1256,39 +1347,45 @@
       const metadataEnd = 9 + metadataLength;
       if (metadataEnd > bytes.length) throw new Error("Truncated PXCV metadata");
       const metadata = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.slice(9, metadataEnd)));
-      const grid = Number(metadata.grid ?? PIXEL_GRID);
+      const grid = Number(metadata.grid ?? captureGrid);
       const pixelBytes = bytes.slice(metadataEnd);
       if (!Number.isInteger(grid) || grid < 1 || grid > 512 || pixelBytes.length !== grid * grid * 2 || (metadata.pixelBytes != null && metadata.pixelBytes !== pixelBytes.length)) throw new Error("PXCV pixel length mismatch");
 
+      showCover(metadata, grid, pixelBytes, bytes.length);
+      return metadata;
+    }
+
+    function showCover(metadata, grid, pixelBytes, frameBytes = null) {
       const rgba = new Uint8ClampedArray(grid * grid * 4);
+      const unique565 = new Set();
       for (let source = 0, target = 0; source < pixelBytes.length; source += 2, target += 4) {
         const value = (pixelBytes[source] << 8) | pixelBytes[source + 1];
+        unique565.add(value);
         const r = (value >> 11) & 31, g = (value >> 5) & 63, b = value & 31;
         rgba[target] = (r << 3) | (r >> 2);
         rgba[target + 1] = (g << 2) | (g >> 4);
         rgba[target + 2] = (b << 3) | (b >> 2);
         rgba[target + 3] = 255;
       }
-      const unique565 = new Set();
-      for (let i = 0; i < pixelBytes.length; i += 2) unique565.add((pixelBytes[i] << 8) | pixelBytes[i + 1]);
       const pixelCanvas = document.createElement("canvas");
       pixelCanvas.width = grid; pixelCanvas.height = grid;
       const pixelContext = pixelCanvas.getContext("2d", { alpha: false });
       pixelContext.imageSmoothingEnabled = false;
       pixelContext.putImageData(new ImageData(rgba, grid, grid), 0, 0);
-      loadedFrame = { metadata, grid, rgba, pixelCanvas, unique565: unique565.size };
+      const offline = frameBytes === null;
+      loadedFrame = { metadata, grid, rgba, pixelCanvas, offline };
       recentTheme = metadata.theme || recentTheme;
       $("track-title").textContent = metadata.title || "Unknown track";
       $("track-artist").textContent = metadata.artist || "Unknown artist";
       $("track-id").textContent = `trackId ${metadata.trackId || "—"}`;
       $("cover-source").textContent = metadata.coverSource || "—";
       $("unique-colors").textContent = unique565.size.toLocaleString();
-      $("frame-size").textContent = `${bytes.length.toLocaleString()} bytes`;
+      const size = offline ? `${pixelBytes.length.toLocaleString()} B RGB565` : `${frameBytes.toLocaleString()} B PXCV`;
+      $("frame-size").textContent = `${grid}×${grid} · ${size}`;
       addSwatches(metadata.theme);
       $("replay-reveal").disabled = false;
-      setState("DISPLAY", "Matched · PXCV frame received");
+      setState("DISPLAY", offline ? "Matched · offline preview" : "Matched · PXCV frame received");
       revealLoadedCover();
-      return metadata;
     }
 
     function floatToPcm16(samples) {
@@ -1353,7 +1450,7 @@
         codec: UPLOAD_CODEC,
         sampleRate: String(SAMPLE_RATE),
         final: isFinal ? "1" : "0",
-        grid: String(PIXEL_GRID),
+        grid: String(captureGrid),
         response: "binary",
         samples: String(samples)
       });
@@ -1406,10 +1503,7 @@
           }
           label.textContent = item.final ? "FRAME RX" : "ACK";
           label.className = "state-text good";
-          if (item.final) {
-            $("frame-size").textContent = `${payload.byteLength.toLocaleString()} bytes`;
-            drawPxcv(payload);
-          }
+          if (item.final) drawPxcv(payload);
           acknowledgedChunks++;
           updateChunkBadge();
           return item.final ? payload : null;
@@ -1730,11 +1824,20 @@
         setNote("Capture cancelled by hardware button.");
         return;
       }
+      const grid = Number(coverGrid.value);
+      if (!LIVE_COVER_GRIDS.includes(grid)) {
+        setNote(`Grid ${grid} is available for offline Match only. Choose a supported grid for live capture.`, true);
+        document.querySelector(".logs").open = true;
+        coverGrid.focus();
+        return;
+      }
       if (activeSource === "file" && !selectedFile) {
         $("audio-file").click();
         return;
       }
       markDemo(null);
+      captureGrid = grid;
+      coverGrid.disabled = true;
       running = true;
       stopRequested = false;
       $("mic-button").disabled = $("file-button").disabled = $("pick-file").disabled = $("mic-gain").disabled = true;
@@ -1765,6 +1868,7 @@
         }
       } finally {
         running = false;
+        coverGrid.disabled = false;
         stopRequested = false;
         $("mic-button").disabled = $("file-button").disabled = $("pick-file").disabled = $("mic-gain").disabled = false;
         for (const button of [...demoButtons, $("replay-reveal")]) button.disabled = false;
@@ -1798,7 +1902,8 @@
       }
     }
 
-    $("replay-reveal").addEventListener("click", () => previewDemoState("match"));
+    $("replay-reveal").addEventListener("click", replayReveal);
+    coverGrid.addEventListener("change", changeCoverGrid);
     for (const button of viewButtons) button.addEventListener("click", () => setPhysicalView(button.dataset.view));
     for (const button of demoButtons) button.addEventListener("click", () => previewDemoState(button.dataset.demo));
     for (const button of captureButtons) button.addEventListener("click", beginCapture);
@@ -1820,6 +1925,7 @@
       chooseFile(event.dataTransfer.files[0]);
     });
 
+    initializeCoverGrid();
     initializeHardwareVisuals();
     setPhysicalView("breadboard");
     setRoomLighting();

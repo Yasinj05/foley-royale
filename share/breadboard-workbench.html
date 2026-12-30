@@ -1,0 +1,1451 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Breadboard Workbench</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #eaf1e9;
+      --muted: #adbbaf;
+      --mint: #99ebc8;
+      --line: #d7ebe21c;
+      --mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+      font: 13px/1.45 system-ui, sans-serif;
+      color: var(--ink);
+      background: #17201d;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { height: 100vh; height: 100dvh; margin: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+    button, select, textarea, input { color: inherit; font: inherit; }
+    button, select {
+      padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px;
+      background: #141d19; color: var(--ink); cursor: pointer;
+    }
+    button:hover, select:hover { background: #2b3a32; border-color: #92c0a466; }
+    :focus-visible { outline: 2px solid #9ceaca; outline-offset: 3px; }
+    h1, h2, p { margin: 0; }
+    .toolbar {
+      position: relative; z-index: 2; min-height: 60px; padding: 10px clamp(12px, 2vw, 28px);
+      display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px;
+      background: #18211d; border-bottom: 1px solid var(--line); box-shadow: 0 5px 18px #0005;
+    }
+    .brand, .toolbar-end, .room-control, .status, .section-heading { display: flex; align-items: center; gap: 9px; }
+    .brand svg { padding: 6px; width: 34px; height: 34px; flex: none; border-radius: 9px; background: #2c4539; border: 1px solid #5a886a; color: #b2f0d2; }
+    h1 { font-size: 16px; font-weight: 660; letter-spacing: -.025em; }
+    .toolbar-end { justify-content: end; gap: 14px; }
+    #preset { max-width: 100%; min-width: 160px; }
+    .room-control { font-size: 11px; color: #ced8cd; white-space: nowrap; cursor: pointer; }
+    .room-control input {
+      appearance: none; margin: 0; position: relative; width: 29px; height: 16px; border-radius: 12px;
+      border: 1px solid #77867b; background: #353e38; cursor: pointer;
+    }
+    .room-control input::before { content: ""; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: #d1dad0; transition: transform .22s; }
+    .room-control input:checked { border-color: #60967f; background: #2b5142; }
+    .room-control input:checked::before { transform: translateX(13px); background: #a2ebcd; }
+    .status { --status-color: #91e2b0; min-width: 86px; justify-content: center; padding: 5px 9px; border: 1px solid var(--line); border-radius: 20px; background: #111a16; font: 11px var(--mono); white-space: nowrap; overflow: hidden; }
+    .status i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--status-color); box-shadow: 0 0 9px var(--status-color); }
+    .status span { overflow: hidden; text-overflow: ellipsis; }
+    .status[data-tone="active"] { --status-color: #82d3f5; }
+    .status[data-tone="warn"] { --status-color: #eac378; }
+    .status[data-tone="error"] { --status-color: #ff8a83; }
+    .workspace {
+      min-height: 0; overflow: hidden; display: grid; grid-template-columns: minmax(0,1fr) clamp(255px, 23vw, 335px);
+      gap: 16px; padding: 16px; isolation: isolate; position: relative; background: #30382e;
+    }
+    .workspace::before {
+      content: ""; position: absolute; inset: 0; z-index: -2; background: radial-gradient(ellipse at 30% 12%, #555a49, #363e34 53%, #232b26);
+      transition: opacity .32s;
+    }
+    .workspace.dark { background: radial-gradient(ellipse at 32% -16%, #3a4338, #252d28 55%, #161e1b); }
+    .workspace.dark::before { opacity: 0; }
+    .workspace::after {
+      content: ""; position: absolute; inset: 7px; z-index: -1; border-radius: 16px; border: 1px solid #b5c6ac22;
+      box-shadow: inset 0 0 85px #0007, inset 0 0 0 3px #0002;
+      background:
+        repeating-linear-gradient(90deg, #cadaae0e 0 1px, transparent 1px 24px),
+        repeating-linear-gradient(0deg, #cadaae0e 0 1px, transparent 1px 24px),
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.76' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.11'/%3E%3C/svg%3E");
+    }
+    .stage { min-width: 0; min-height: 0; display: grid; grid-template-rows: 35px minmax(0, 1fr) auto; }
+    .mat-edge { display: flex; gap: 9px; padding: 0 4px; }
+    .ruler, .tray { background-color: #0003; border: 1px solid #bec8b32b; border-radius: 6px; box-shadow: inset 0 3px 6px #0008, 0 1px #ffffff12; }
+    .ruler {
+      flex: 1; display: flex; align-items: end; justify-content: space-around; padding-bottom: 4px;
+      color: #d3ddc09c; font: 9px var(--mono); user-select: none;
+      background-image: repeating-linear-gradient(90deg, #c6d4bd58 0 1px, transparent 1px 24px), repeating-linear-gradient(90deg, #c6d4bd35 0 1px, transparent 1px 6px);
+      background-repeat: no-repeat; background-size: 100% 10px, 100% 5px;
+    }
+    .tray { width: 12%; }
+    .viewport { position: relative; min-width: 0; min-height: 0; }
+    .viewport > svg { display: block; width: 100%; height: 100%; }
+    .stage-caption { color: var(--muted); padding: 4px 5px 1px; display: flex; justify-content: space-between; gap: 10px; font: 10px var(--mono); }
+    .part { cursor: help; outline: none; }
+    .part:focus-visible { filter: drop-shadow(0 0 4px #b4f0d1); }
+    .part[role="button"] { cursor: pointer; }
+    .switch-cap { transform-box: fill-box; transform-origin: center; transition: transform .15s cubic-bezier(.17,.75,.36,1.45); }
+    .part:active .switch-cap { transform: translateY(4px) scale(.94); }
+    .wire { pointer-events: none; transition: opacity .16s; }
+    .net-focus .wire:not(.is-related) { opacity: .21; }
+    .wire.is-related .wire-body { filter: brightness(1.32); }
+    .cast { pointer-events: none; mix-blend-mode: screen; opacity: .52; }
+    .dark .cast { opacity: .94; }
+    .tooltip {
+      position: absolute; z-index: 4; width: max-content; max-width: min(330px, 95%); padding: 8px 10px;
+      background: #121b17f6; border: 1px solid #749882; border-radius: 7px; box-shadow: 0 8px 19px #0009;
+      color: #e9f4ed; font: 10px/1.6 var(--mono); pointer-events: none; white-space: pre-line; overflow-wrap: anywhere;
+    }
+    .lcd-shell { width: 100%; height: 100%; position: relative; background: #0b110f; overflow: hidden; }
+    .lcd-shell canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+    .lcd-shell::after {
+      content: ""; position: absolute; inset: 0; pointer-events: none;
+      background: linear-gradient(132deg,#f1ffe31b,transparent 42%,#fff0 75%,#ffe1ac0a),
+        repeating-linear-gradient(0deg,#0001 0 1px,transparent 1px 3px);
+    }
+    .inspector {
+      min-width: 0; min-height: 0; max-height: 100%; align-self: start; overflow: hidden; display: flex; flex-direction: column;
+      border: 1px solid #819c8655; border-radius: 13px; box-shadow: 0 16px 38px #0007, inset 0 1px #ffffff12;
+      background: linear-gradient(140deg,#2a382ff2,#181f1bed); backdrop-filter: blur(16px);
+    }
+    .inspector-head, .inspector-foot, .inspector section { padding: 13px 14px; }
+    .inspector-head { border-bottom: 1px solid var(--line); flex: none; }
+    #board-name { font-size: 16px; font-weight: 660; letter-spacing: -.025em; overflow-wrap: anywhere; }
+    #board-description { margin-top: 4px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+    .inspector-body { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+    .inspector section { border-bottom: 1px solid var(--line); }
+    .inspector h2, .section-heading label { font-size: 13px; font-weight: 650; }
+    .section-heading { justify-content: space-between; }
+    .section-heading output { color: var(--mint); font: 11px var(--mono); }
+    .modes { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 4px; margin-top: 9px; }
+    .modes button { padding: 5px 0; font-size: 10px; border-radius: 15px; }
+    .modes button[aria-pressed="true"] { color: #ddf6e9; background: #345647; border-color: #80b397; }
+    .button-hint { margin-top: 7px; color: var(--muted); font-size: 11px; }
+    #brightness { display: block; width: 100%; height: 14px; margin: 8px 0 0; accent-color: #92e2bc; }
+    details { border-bottom: 1px solid var(--line); }
+    summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 9px; padding: 11px 14px; font-weight: 630; font-size: 12px; }
+    summary::after { content: "⌄"; color: var(--muted); }
+    summary::-webkit-details-marker { display: none; }
+    details[open] summary::after { content: "⌃"; }
+    summary output { margin-left: auto; color: var(--muted); font: 10px var(--mono); }
+    .entries { list-style: none; margin: 0; padding: 0 14px 10px; color: #c6d5c9; font: 10px/1.55 var(--mono); overflow-wrap: anywhere; }
+    .entries li { padding: 4px 0; border-top: 1px solid #effff113; }
+    .wire-dot { display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; border: 1px solid #fff4; }
+    .entry-label { color: var(--muted); display: block; }
+    .inspector-foot { flex: none; display: flex; gap: 7px; background: #1a241e; }
+    .inspector-foot button { flex: 1; font-size: 11px; white-space: nowrap; }
+    .primary { border-color: #63957c; color: #d6fae8; background: #29473a; }
+    dialog {
+      width: min(760px, calc(100vw - 24px)); height: min(640px, calc(100dvh - 22px)); padding: 0;
+      border: 1px solid #678771; border-radius: 14px; background: #202c25; color: var(--ink); box-shadow: 0 22px 60px #000b;
+    }
+    dialog[open] { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto auto; }
+    dialog::backdrop { background: #0a110ec4; backdrop-filter: blur(4px); }
+    .editor-head, .editor-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 11px 14px; }
+    .editor-head { border-bottom: 1px solid var(--line); justify-content: space-between; }
+    .editor-head h2 { font-size: 16px; }
+    .editor-help, #editor-feedback { padding: 8px 14px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+    #editor-feedback[data-error="true"] { color: #ffada5; }
+    #config-input {
+      resize: none; min-height: 0; width: calc(100% - 28px); margin: 0 14px; padding: 10px;
+      border: 1px solid #9bb4a039; border-radius: 7px; background: #141e19; caret-color: var(--mint); font: 12px/1.45 var(--mono);
+    }
+    .editor-actions { border-top: 1px solid var(--line); }
+    .editor-actions .primary { margin-left: auto; }
+    @media (max-width: 700px) {
+      .workspace { grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(0, 48%) minmax(0,1fr); gap: 9px; padding: 10px; }
+      .stage { grid-template-rows: 24px minmax(0,1fr) auto; }
+      .toolbar { grid-template-columns: minmax(0,1fr) auto; }
+      #preset { grid-row: 2; grid-column: 1 / -1; justify-self: center; }
+    }
+    @media (max-width: 410px) {
+      .toolbar { column-gap: 5px; }
+      .toolbar-end { gap: 5px; }
+      .room-control { gap: 3px; font-size: 10px; }
+      .brand { gap: 6px; }
+      .brand svg { width: 25px; height: 25px; padding: 4px; }
+      h1 { font-size: 12px; }
+      .status { min-width: 0; padding: 4px 6px; max-width: 82px; }
+    }
+    @media (max-height: 520px) {
+      .workspace { padding-block: 9px; }
+      .stage { grid-template-rows: 20px minmax(0,1fr) auto; }
+      #board-description { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition-duration: 0s !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="toolbar">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14v10H5zM8 4v3m4-3v3m4-3v3M8 17v3m4-3v3m4-3v3M2 10h3m-3 4h3m14-4h3m-3 4h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M9 10h6v4H9z" fill="currentColor"/></svg>
+      <h1>Breadboard Workbench</h1>
+    </div>
+    <select id="preset" aria-label="Board preset"></select>
+    <div class="toolbar-end">
+      <label class="room-control"><input id="room" type="checkbox" aria-label="Dark Room lighting" checked><span id="room-label">Dark Room</span></label>
+      <div class="status" id="status" role="status"><i aria-hidden="true"></i><span id="status-label">Ready</span></div>
+    </div>
+  </header>
+  <main class="workspace dark" id="workspace">
+    <section class="stage" aria-label="Prototype on the work mat">
+      <div class="mat-edge" aria-hidden="true">
+        <div class="ruler"><span>0</span><span>10</span><span>20</span><span>30</span><span>40</span><span>50</span><span>60</span><span>70</span><span>80</span><span>mm</span></div>
+        <div class="tray"></div><div class="tray"></div>
+      </div>
+      <div class="viewport" id="viewport">
+        <svg id="scene" viewBox="0 0 1000 720" aria-label="400-point breadboard and components"></svg>
+        <div class="tooltip" id="pin-tooltip" role="tooltip" hidden></div>
+      </div>
+      <p class="stage-caption"><span>400 tie points · 30 columns</span><span id="part-count"></span></p>
+    </section>
+    <aside class="inspector" aria-label="Board inspector">
+      <div class="inspector-head"><h2 id="board-name"></h2><p id="board-description"></p></div>
+      <div class="inspector-body">
+        <section aria-labelledby="mode-heading">
+          <h2 id="mode-heading">Demo Mode</h2>
+          <div class="modes" role="group" aria-labelledby="mode-heading">
+            <button type="button" data-mode="Idle" aria-pressed="true">Idle</button>
+            <button type="button" data-mode="Pulse" aria-pressed="false">Pulse</button>
+            <button type="button" data-mode="Sweep" aria-pressed="false">Sweep</button>
+            <button type="button" data-mode="Rainbow" aria-pressed="false">Rainbow</button>
+            <button type="button" data-mode="Alert" aria-pressed="false">Alert</button>
+          </div>
+          <p class="button-hint" id="button-hint">Press the tactile switch to cycle modes.</p>
+        </section>
+        <section>
+          <div class="section-heading"><label for="brightness">LED Brightness</label><output for="brightness" id="brightness-value">36%</output></div>
+          <input type="range" id="brightness" min="10" max="100" value="36">
+        </section>
+        <details>
+          <summary>Netlist &amp; Connections <output id="wire-count"></output></summary>
+          <ul class="entries" id="netlist"></ul>
+        </details>
+        <details>
+          <summary>Event Log <output id="event-count">0</output></summary>
+          <ol class="entries" id="events"></ol>
+        </details>
+      </div>
+      <div class="inspector-foot">
+        <button type="button" class="primary" id="open-editor" aria-haspopup="dialog">Board JSON</button>
+        <button type="button" id="reset">Reset Preset</button>
+      </div>
+    </aside>
+  </main>
+  <dialog id="editor" aria-labelledby="editor-heading" aria-describedby="editor-help">
+    <div class="editor-head"><h2 id="editor-heading">Board JSON</h2><form method="dialog"><button type="submit">Close</button></form></div>
+    <p class="editor-help" id="editor-help">Edit the part placements and wire endpoints, then apply. Export and Copy use the applied board.</p>
+    <textarea id="config-input" aria-label="Board JSON source" spellcheck="false" autocapitalize="off" wrap="off"></textarea>
+    <p id="editor-feedback" role="status"></p>
+    <div class="editor-actions">
+      <input type="file" id="import-file" accept=".json,application/json" hidden>
+      <button type="button" id="import">Import .json</button>
+      <button type="button" id="export">Export board.json</button>
+      <button type="button" id="copy">Copy JSON</button>
+      <button type="button" class="primary" id="apply">Apply Config</button>
+    </div>
+  </dialog>
+
+  <template id="materials">
+    <svg xmlns="http://www.w3.org/2000/svg"><defs>
+      <linearGradient id="abs" x2=".84" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#f2eee2"/><stop offset=".48" stop-color="#dedbce"/><stop offset="1" stop-color="#b9b7ab"/></linearGradient>
+      <linearGradient id="trench" x2="0" y2="1"><stop stop-color="#a5a299"/><stop offset=".26" stop-color="#b9b5aa"/><stop offset=".8" stop-color="#d7d2c6"/><stop offset="1" stop-color="#f8f1df"/></linearGradient>
+      <linearGradient id="socket" x2="0" y2="1"><stop stop-color="#30332e"/><stop offset=".53" stop-color="#515149"/><stop offset="1" stop-color="#9e9b89"/></linearGradient>
+      <linearGradient id="pcb" x2=".8" y2="1"><stop stop-color="#353b39"/><stop offset=".5" stop-color="#171c1a"/><stop offset="1" stop-color="#1c2420"/></linearGradient>
+      <linearGradient id="red-pcb" x2=".95" y2="1"><stop stop-color="#b4463b"/><stop offset=".24" stop-color="#9a2d28"/><stop offset=".65" stop-color="#751c1f"/><stop offset="1" stop-color="#571217"/></linearGradient>
+      <linearGradient id="purple-pcb" x2=".85" y2="1"><stop stop-color="#865bb0"/><stop offset=".45" stop-color="#5f3886"/><stop offset="1" stop-color="#3c205d"/></linearGradient>
+      <linearGradient id="metal" x2=".75" y2="1"><stop stop-color="#f1efe1"/><stop offset=".24" stop-color="#a9b0a9"/><stop offset=".49" stop-color="#e1e3d8"/><stop offset=".7" stop-color="#8e9791"/><stop offset="1" stop-color="#565e58"/></linearGradient>
+      <linearGradient id="gold" x2="0" y2="1"><stop stop-color="#f4e2a2"/><stop offset=".48" stop-color="#be954d"/><stop offset="1" stop-color="#7f5a2c"/></linearGradient>
+      <linearGradient id="cable" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#47504c"/><stop offset=".35" stop-color="#222826"/><stop offset=".68" stop-color="#111514"/><stop offset="1" stop-color="#080c0b"/></linearGradient>
+      <linearGradient id="resistor" x2="0" y2="1"><stop stop-color="#9ac7e5"/><stop offset=".46" stop-color="#5088a9"/><stop offset="1" stop-color="#234b66"/></linearGradient>
+      <radialGradient id="electret" cx=".34" cy=".22" r=".77"><stop stop-color="#e3e8df"/><stop offset=".76" stop-color="#909890"/><stop offset="1" stop-color="#3d4540"/></radialGradient>
+      <pattern id="foam" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="4" fill="#171b1a"/><circle cx="1" cy="1" r=".7" fill="#4e5650"/><circle cx="3" cy="3" r=".6" fill="#353d38"/></pattern>
+      <pattern id="brushed" width="3" height="3" patternUnits="userSpaceOnUse"><path d="M0 .5h3m-3 2h3" stroke="#fff" stroke-opacity=".15" stroke-width=".6"/></pattern>
+      <filter id="contact" x="-25%" y="-30%" width="155%" height="180%"><feDropShadow dx="3" dy="7" stdDeviation="6" flood-color="#000" flood-opacity=".58"/></filter>
+      <filter id="lamp-bloom" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="6"/></filter>
+      <g id="tie"><rect x="-3.5" y="-3.5" width="7" height="7" rx="1.6" fill="#faf5e7"/><rect x="-2.65" y="-2.8" width="5.3" height="5.5" rx="1" fill="url(#socket)"/><path d="M-1.4 1.35h2.8" stroke="#c3b79d" stroke-opacity=".48" stroke-width=".7"/></g>
+      <g id="mount-hole"><circle r="6.5" fill="url(#metal)" stroke="#d1c5aa" stroke-width=".7"/><circle r="4.3" fill="#211c1a"/><path d="M-3 1A3.5 3.5 0 0 0 3 1" fill="none" stroke="#817469"/></g>
+      <g id="header-pin"><rect x="-5" y="-6" width="10" height="12" rx="1.5" fill="#171b19" stroke="#454b43" stroke-width=".7"/><rect x="-1.65" y="-4" width="3.3" height="8" rx=".55" fill="url(#gold)"/></g>
+    </defs></svg>
+  </template>
+
+  <script>
+    "use strict";
+
+    // ========================================================================
+    // 1 · WorkbenchCore — coordinates, rendering, and the shared frame clock
+    // ========================================================================
+    const WorkbenchCore = (() => {
+      const svgNS = "http://www.w3.org/2000/svg";
+      const htmlNS = "http://www.w3.org/1999/xhtml";
+      const byId = id => document.getElementById(id);
+      const scene = byId("scene");
+      const viewport = byId("viewport");
+      const tooltip = byId("pin-tooltip");
+      const rowNames = "ABCDEFGHIJ";
+      const rowY = [333, 351.6, 370.2, 388.8, 407.4, 454, 472.6, 491.2, 509.8, 528.4];
+      const pitch = 18.6;
+      const rails = { "T+": 276, "T-": 290, "B+": 600, "B-": 614 };
+      const sockets = new Map();
+      const socketAt = new Map();
+      const caption = { fill: "#5d6155", "font-family": "monospace", "font-size": 8, "text-anchor": "middle" };
+      const idPattern = /^[A-Za-z][\w-]*$/;
+      let parts = new Map();
+      let circuitWires = [];
+      let wiring;
+      let frameId = 0;
+      let generation = 0;
+      let activate = () => {};
+
+      function svg(tag, attrs = {}, parent, text) {
+        const el = document.createElementNS(svgNS, tag);
+        for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, String(value));
+        if (text != null) el.textContent = text;
+        if (parent) parent.append(el);
+        return el;
+      }
+
+      function html(tag, parent) {
+        const el = document.createElementNS(htmlNS, tag);
+        if (parent) parent.append(el);
+        return el;
+      }
+
+      function pinToXY(ref, records = parts) {
+        if (typeof ref === "string") {
+          const socket = sockets.get(ref);
+          if (socket) return { ...socket };
+          const [id, pin, extra] = ref.split(".");
+          const point = extra === undefined && records.get(id)?.pins.get(pin);
+          if (point) return { ...point };
+          throw new Error(`Unknown socket or pin "${ref}". Use A1, T+1, or partId.pin.`);
+        }
+        if (isPoint(ref)) return { x: ref.x, y: ref.y };
+        throw new Error('A position must be a socket name or an object with finite x and y.');
+      }
+
+      function isPoint(value) {
+        return value && Number.isFinite(value.x) && Number.isFinite(value.y);
+      }
+
+      function isRecord(value) {
+        return value !== null && typeof value === "object" && !Array.isArray(value);
+      }
+
+      function isColor(value) {
+        return typeof value === "string" && CSS.supports("color", value);
+      }
+
+      function pointKey({ x, y }) {
+        return `${x.toFixed(2)},${y.toFixed(2)}`;
+      }
+
+      function netKey(point) {
+        const ref = socketAt.get(pointKey(point));
+        if (!ref) return pointKey(point);
+        if (ref.includes("+") || ref.includes("-")) return ref.slice(0, 2);
+        const side = ref[0] <= "E" ? "upper" : "lower";
+        return `${side}-${ref.slice(1)}`;
+      }
+
+      function addSocket(ref, x, y, layer) {
+        const point = { x, y };
+        sockets.set(ref, point);
+        socketAt.set(pointKey(point), ref);
+        svg("use", { href: "#tie", x, y, "data-socket": ref }, layer);
+      }
+
+      function drawBase() {
+        const defs = byId("materials").content.querySelector("defs");
+        scene.append(defs.cloneNode(true));
+        const board = svg("g", { "aria-label": "400 tie points" }, scene);
+        svg("rect", { x: 188, y: 249, width: 630, height: 405, rx: 13, fill: "#a5a69a", stroke: "#282b23", "stroke-width": 2, filter: "url(#contact)" }, board);
+        svg("rect", { x: 188.5, y: 247, width: 629, height: 400, rx: 12, fill: "url(#abs)", stroke: "#eeeadc" }, board);
+        svg("path", { d: "M194 256q0-6 8-6h603", stroke: "#fff9e9", "stroke-opacity": .75, fill: "none" }, board);
+        svg("path", { d: "M194 432h618v18H194z", fill: "url(#trench)", stroke: "#a7a496", "stroke-width": .65 }, board);
+        svg("path", { d: "M199 440h608", stroke: "#807f71", "stroke-opacity": .5 }, board);
+        for (const [name, y] of Object.entries(rails)) {
+          const positive = name.endsWith("+");
+          const lineY = y + (positive ? -10 : 10);
+          const color = positive ? "#ad4e49" : "#50769a";
+          svg("path", { d: `M219 ${lineY}H778`, stroke: color, "stroke-width": 1.1, "stroke-opacity": .76 }, board);
+          for (let index = 0; index < 25; index++) {
+            const x = 225 + pitch * index + 20 * Math.floor(index / 5);
+            addSocket(`${name}${index + 1}`, x, y, board);
+          }
+          svg("text", { ...caption, x: 795, y: y + 3, fill: color, "font-size": 12 }, board, positive ? "+" : "−");
+        }
+        for (let col = 1; col <= 30; col++) {
+          const x = 221 + pitch * (col - 1);
+          for (const [row, y] of rowY.entries()) addSocket(`${rowNames[row]}${col}`, x, y, board);
+          for (const y of [319, 553]) svg("text", { ...caption, x, y }, board, col);
+        }
+        for (const [row, y] of rowY.entries()) {
+          for (const x of [205, 779]) svg("text", { ...caption, x, y: y + 3 }, board, rowNames[row]);
+        }
+        svg("text", { ...caption, x: 210, y: 638, "text-anchor": "start", "letter-spacing": .7 }, board, "400 TIE POINTS");
+        wiring = svg("g", { id: "connections" }, scene);
+      }
+
+      function rotatePin(origin, offset, degrees) {
+        const angle = degrees * Math.PI / 180;
+        const [x, y] = offset;
+        return { x: origin.x + x * Math.cos(angle) - y * Math.sin(angle),
+          y: origin.y + x * Math.sin(angle) + y * Math.cos(angle) };
+      }
+
+      function prepare(config) {
+        if (!isRecord(config) || typeof config.name !== "string" || !config.name.trim()) {
+          throw new Error("Board needs a non-empty name.");
+        }
+        if (config.description != null && typeof config.description !== "string") throw new Error("description must be text.");
+        if (config.meta != null && !isRecord(config.meta)) throw new Error("meta must be an object.");
+        if (!Array.isArray(config.parts) || !Array.isArray(config.wires)) throw new Error("parts and wires must be arrays.");
+        const records = new Map();
+        for (const [index, instance] of config.parts.entries()) {
+          try {
+            if (!isRecord(instance) || typeof instance.id !== "string" || !idPattern.test(instance.id)) {
+              throw new Error("id must begin with a letter and use only letters, digits, dashes, or underscores.");
+            }
+            if (records.has(instance.id)) throw new Error(`Duplicate id "${instance.id}".`);
+            const definition = PartsRegistry.get(instance.type);
+            if (!definition) throw new Error(`Unknown type "${instance.type}".`);
+            if (instance.props != null && !isRecord(instance.props)) throw new Error("props must be an object.");
+            const position = pinToXY(instance.at, new Map());
+            const rotation = instance.rotation ?? 0;
+            if (!Number.isFinite(rotation)) throw new Error("rotation must be a finite number.");
+            definition.validate?.(instance.props ?? {});
+            const pins = new Map(Object.entries(definition.pins).map(([name, offset]) =>
+              [name, rotatePin(position, offset, rotation)]));
+            records.set(instance.id, { instance, definition, position, rotation, pins });
+          } catch (error) {
+            throw new Error(`Part ${index + 1} · ${error.message}`);
+          }
+        }
+        const wires = config.wires.map((wire, index) => {
+          try {
+            if (!isRecord(wire) || !isColor(wire.color)) throw new Error("color must be a CSS color.");
+            if (wire.label != null && typeof wire.label !== "string") throw new Error("label must be text.");
+            const start = pinToXY(wire.from, records), end = pinToXY(wire.to, records);
+            if (Math.hypot(end.x - start.x, end.y - start.y) < .01) throw new Error("Endpoints occupy the same position.");
+            if (wire.arc != null && !Number.isFinite(wire.arc) &&
+                !(isPoint(wire.arc.c1) && isPoint(wire.arc.c2))) {
+              throw new Error("arc must be a signed bend or {c1: {x, y}, c2: {x, y}}.");
+            }
+            return { wire, start, end, nets: [netKey(start), netKey(end)] };
+          } catch (error) {
+            throw new Error(`Wire ${index + 1} · ${error.message}`);
+          }
+        });
+        return { records, wires };
+      }
+
+      function bezier({ start, end, wire }) {
+        if (isPoint(wire.arc?.c1)) return [wire.arc.c1, wire.arc.c2];
+        const dx = end.x - start.x, dy = end.y - start.y;
+        const length = Math.hypot(dx, dy);
+        const bend = wire.arc ?? Math.min(48, length * .27);
+        const x = -dy / length * bend, y = dx / length * bend;
+        return [
+          { x: start.x + dx * .27 + x, y: start.y + dy * .27 + y },
+          { x: end.x - dx * .27 + x, y: end.y - dy * .27 + y }
+        ];
+      }
+
+      function drawJumper(connection, parent) {
+        const { wire, start, end } = connection;
+        const [a, b] = bezier(connection);
+        const group = svg("g", { class: "wire" }, parent);
+        const path = `M${start.x} ${start.y}C${a.x} ${a.y} ${b.x} ${b.y} ${end.x} ${end.y}`;
+        const style = { d: path, fill: "none", "stroke-linecap": "round" };
+        svg("path", { ...style, stroke: "#070b08", "stroke-width": 6.8, opacity: .42, transform: "translate(1.5 3.7)" }, group);
+        svg("path", { ...style, class: "wire-body", stroke: wire.color, "stroke-width": 4.3 }, group);
+        svg("path", { ...style, stroke: "#fff8df", "stroke-width": .9, opacity: .38, transform: "translate(-.4 -.8)" }, group);
+        for (const [point, toward] of [[start, a], [end, b]]) {
+          const angle = Math.atan2(toward.y - point.y, toward.x - point.x) * 180 / Math.PI;
+          const plug = svg("g", { transform: `translate(${point.x} ${point.y}) rotate(${angle})` }, group);
+          svg("rect", { x: -4, y: -3.5, width: 12, height: 7, rx: 1.25, fill: "url(#pcb)", stroke: "#707a70", "stroke-width": .55 }, plug);
+          svg("path", { d: "M-1 -2h7", stroke: "#a3b0a2", opacity: .4, "stroke-width": .6 }, plug);
+        }
+        connection.el = group;
+      }
+
+      function refLabel(ref) {
+        return typeof ref === "string" ? ref : `(${ref.x}, ${ref.y})`;
+      }
+
+      function netsFor(record) {
+        const nets = new Set([...record.pins.values()].map(netKey));
+        let size;
+        do {
+          size = nets.size;
+          for (const { nets: [a, b] } of circuitWires) {
+            if (nets.has(a) || nets.has(b)) { nets.add(a); nets.add(b); }
+          }
+        } while (size !== nets.size);
+        return nets;
+      }
+
+      function positionTooltip(clientX, clientY) {
+        const bounds = viewport.getBoundingClientRect();
+        const x = Math.max(0, Math.min(bounds.width - tooltip.offsetWidth, clientX - bounds.left + 13));
+        const y = Math.max(0, Math.min(bounds.height - tooltip.offsetHeight, clientY - bounds.top + 13));
+        tooltip.style.left = `${x}px`;
+        tooltip.style.top = `${y}px`;
+      }
+
+      function showPart(record, x, y) {
+        const nets = netsFor(record);
+        const related = circuitWires.filter(wire => wire.nets.some(net => nets.has(net)));
+        const prefix = `${record.instance.id}.`;
+        const directlyConnected = related.filter(({ wire }) =>
+          [wire.from, wire.to].some(ref => typeof ref === "string" && ref.startsWith(prefix)));
+        const displayed = directlyConnected.length ? directlyConnected : related;
+        const lines = displayed.slice(0, 8).map(({ wire }) => `${refLabel(wire.from)} → ${refLabel(wire.to)}`);
+        if (displayed.length > 8) lines.push(`+${displayed.length - 8} more connections`);
+        if (!lines.length && record.pins.size) lines.push([...record.pins.keys()].join(" · "));
+        tooltip.textContent = [record.definition.label, ...lines].join("\n");
+        tooltip.hidden = false;
+        record.el.setAttribute("aria-describedby", tooltip.id);
+        wiring.classList.add("net-focus");
+        for (const wire of circuitWires) wire.el.classList.toggle("is-related", wire.nets.some(net => nets.has(net)));
+        positionTooltip(x, y);
+      }
+
+      function hidePart(target) {
+        target?.removeAttribute("aria-describedby");
+        tooltip.hidden = true;
+        wiring.classList.remove("net-focus");
+      }
+
+      function bindPart(record) {
+        const { el, definition, instance } = record;
+        el.setAttribute("tabindex", "0");
+        el.setAttribute("role", definition.onClick ? "button" : "group");
+        el.setAttribute("aria-label", `${definition.label} · ${instance.id}`);
+        el.addEventListener("pointerenter", e => showPart(record, e.clientX, e.clientY));
+        el.addEventListener("pointermove", e => positionTooltip(e.clientX, e.clientY));
+        el.addEventListener("pointerleave", () => hidePart(el));
+        el.addEventListener("focus", () => {
+          const box = el.getBoundingClientRect();
+          showPart(record, box.left + box.width / 2, box.top + box.height / 2);
+        });
+        el.addEventListener("blur", () => hidePart(el));
+        if (definition.onClick) {
+          el.addEventListener("click", () => activate(record));
+          el.addEventListener("keydown", e => {
+            if ((e.key === "Enter" || e.key === " ") && !e.repeat) {
+              e.preventDefault();
+              activate(record);
+            }
+          });
+        }
+      }
+
+      function mount(config) {
+        const plan = prepare(config);
+        const next = svg("g", { id: "connections" });
+        const components = svg("g", {}, next);
+        const jumpers = svg("g", {}, next);
+        for (const record of plan.records.values()) {
+          const { definition, instance, position, rotation } = record;
+          record.el = svg("g", {
+            class: "part", "data-part": instance.id, "data-type": instance.type,
+            transform: `translate(${position.x} ${position.y}) rotate(${rotation})`
+          }, components);
+          record.el.append(definition.render(instance, core));
+          bindPart(record);
+        }
+        for (const wire of plan.wires) drawJumper(wire, jumpers);
+        stopLoop();
+        hidePart();
+        wiring.replaceWith(next);
+        wiring = next;
+        parts = plan.records;
+        circuitWires = plan.wires;
+      }
+
+      function stopLoop() {
+        generation++;
+        cancelAnimationFrame(frameId);
+        frameId = 0;
+      }
+
+      function startLoop(update) {
+        stopLoop();
+        const key = generation;
+        const origin = performance.now();
+        let last = -Infinity;
+        function frame(time) {
+          if (key !== generation) return;
+          if (time - last >= 30) {
+            last = time;
+            update(Math.max(0, time - origin));
+          }
+          if (key === generation) frameId = requestAnimationFrame(frame);
+        }
+        frameId = requestAnimationFrame(frame);
+      }
+
+      const core = {
+        svg, html, pinToXY, isColor, isRecord, refLabel, mount, startLoop, stopLoop, pitch,
+        getParts: () => [...parts.values()],
+        onActivate: handler => { activate = handler; }
+      };
+      drawBase();
+      return Object.freeze(core);
+    })();
+    window.WorkbenchCore = WorkbenchCore;
+
+    // ========================================================================
+    // 2 · PartsRegistry — local footprints, pins, and reusable artwork
+    // ========================================================================
+    // register(typeId, definition) takes a label, category, footprint (SVG-unit
+    // width/height), pins named as [x, y] offsets from "at", and a render method
+    // returning an element. Optional validate(props), onState(el, state, api),
+    // and onClick(el, instance, api) hooks can add behavior. Render pins and
+    // bodies in the same local coordinates; the core translates/rotates both.
+    //
+    // Custom part example
+    // PartsRegistry.register("test-pad", {
+    //   label: "Test pad",
+    //   category: "Probe",
+    //   footprint: { width: 16, height: 16 },
+    //   pins: { TIP: [0, 0] },
+    //   render(instance, core) {
+    //     return core.svg("circle", {
+    //       r: 7, fill: "#b7975b", stroke: "#e9da98"
+    //     });
+    //   },
+    //   onClick(el, instance, api) {
+    //     api.log(`Probed ${instance.id}`);
+    //   }
+    // });
+    const PartsRegistry = (() => {
+      const definitions = new Map();
+
+      function register(typeId, definition) {
+        if (typeof typeId !== "string" || !/^[a-z][a-z0-9-]*$/.test(typeId) || definitions.has(typeId)) {
+          throw new Error(`Invalid or duplicate part type "${typeId}".`);
+        }
+        const { label, category, footprint, pins, render } = definition;
+        if (typeof label !== "string" || typeof category !== "string" ||
+            !Number.isFinite(footprint?.width) || !Number.isFinite(footprint?.height) ||
+            footprint.width <= 0 || footprint.height <= 0 ||
+            !WorkbenchCore.isRecord(pins) || typeof render !== "function") {
+          throw new Error("A part needs a label, category, footprint, pins, and render function.");
+        }
+        for (const [name, offset] of Object.entries(pins)) {
+          if (!/^[\w+-]+$/.test(name) || !Array.isArray(offset) || offset.length !== 2 || !offset.every(Number.isFinite)) {
+            throw new Error(`Invalid local offset for pin "${name}".`);
+          }
+        }
+        definitions.set(typeId, { ...definition, pins: Object.fromEntries(
+          Object.entries(pins).map(([name, xy]) => [name, [...xy]])) });
+      }
+
+      return Object.freeze({
+        register, get: typeId => definitions.get(typeId),
+        list: () => [...definitions.keys()]
+      });
+    })();
+    window.PartsRegistry = PartsRegistry;
+
+    // Markup here is fixed component artwork. Configured text goes through svg().
+    function partArt(core, markup) {
+      const g = core.svg("g");
+      g.innerHTML = markup;
+      return g;
+    }
+
+    function pinHeader(core, root, pins, labelOffset = -9, names = {}) {
+      for (const [name, [x, y]] of Object.entries(pins)) {
+        core.svg("use", { href: "#header-pin", x, y }, root);
+        core.svg("text", {
+          x, y: y + labelOffset, fill: "#edf0e1", "font-family": "monospace", "font-size": 6.7,
+          "text-anchor": "middle", "paint-order": "stroke", stroke: "#211e1b", "stroke-width": .65
+        }, root, names[name] ?? name);
+      }
+    }
+
+    const boardPitch = WorkbenchCore.pitch;
+    const espTopPins = Object.fromEntries(
+      ["3V3", "GND", "G15", "G2", "G4", "G16", "G17", "G5", "G18", "G19", "G21", "RX0", "TX0", "G22", "G23"]
+        .map((pin, i) => [pin, [i * boardPitch, 0]]));
+    const espBottomPins = Object.fromEntries(
+      ["VIN", "GND2", "G13", "G12", "G14", "G27", "G26", "G25", "G33", "G32", "G35", "G34", "VN", "VP", "EN"]
+        .map((pin, i) => [pin, [i * boardPitch, 83.8]]));
+
+    PartsRegistry.register("esp32-devkit-30", {
+      label: "ESP32 DevKit · 30 pins", category: "Microcontroller",
+      footprint: { width: 301, height: 100 }, pins: { ...espTopPins, ...espBottomPins },
+      render(instance, core) {
+        const root = partArt(core, `
+          <path d="M-31 43C-104 44-145 77-131 152S-81 239-107 316" fill="none" stroke="#080b09" stroke-width="15" filter="url(#contact)"/>
+          <path d="M-31 42C-104 43-145 76-131 151S-81 238-107 314" fill="none" stroke="url(#cable)" stroke-width="11"/>
+          <path d="M-32 38C-102 39-142 78-129 148S-81 229-106 307" fill="none" stroke="#ccdbca" stroke-opacity=".26" stroke-width="1.1"/>
+          <rect x="-55" y="34" width="41" height="16" rx="4" fill="url(#cable)" stroke="#242b25"/>
+          <path d="M-49 36v12m5-13v14m5-14v14" stroke="#515a50" opacity=".7"/>
+          <rect x="-25" y="29" width="39" height="26" rx="4" fill="url(#metal)" stroke="#363e36"/>
+          <rect x="-4" y="-8" width="301" height="100" rx="8" fill="url(#pcb)" stroke="#788379" filter="url(#contact)"/>
+          <path d="M1-4h284q8 0 8 8" fill="none" stroke="#d4e1c8" stroke-opacity=".35"/>
+          <rect x="-7" y="23" width="28" height="38" rx="3" fill="url(#metal)" stroke="#333a34"/>
+          <path d="M-3 25v34m4-30v26" stroke="#626b62" stroke-width="1.4"/>
+          <path d="M56 13v10l22 12h69m-88 38v-7l19-13h54m-40 19 21-12h28m-30-36h43" stroke="#9bae77" stroke-opacity=".23" stroke-width=".7" fill="none"/>
+          <g fill="url(#metal)" stroke="#252b25">
+            <rect x="26" y="14" width="20" height="13" rx="2"/><rect x="26" y="58" width="20" height="13" rx="2"/>
+          </g>
+          <g fill="#252b25" stroke="#767e72"><circle cx="36" cy="20.5" r="4"/><circle cx="36" cy="64.5" r="4"/></g>
+          <text x="49" y="24" fill="#d9e2d3" font-family="monospace" font-size="6.5">EN</text>
+          <text x="49" y="67" fill="#d9e2d3" font-family="monospace" font-size="6.5">BOOT</text>
+          <text x="80" y="22" fill="#d9e2d3" font-family="monospace" font-size="6.5">PWR</text>
+          <circle cx="103" cy="19" r="5" fill="#ff523f" filter="url(#lamp-bloom)"/>
+          <rect x="100" y="17" width="6" height="4" rx="1" fill="#ff826b"/>
+          <path d="M101 18h4" stroke="#fff3c9"/>
+          <rect x="75" y="32" width="43" height="24" rx="2" fill="#151a16" stroke="#58635a"/>
+          <path d="M79 29v3m6-3v3m6-3v3m6-3v3m6-3v3m6-3v3m6-3v3m-36 24v3m6-3v3m6-3v3m6-3v3m6-3v3m6-3v3m6-3v3" stroke="#9ea69b"/>
+          <text x="96" y="47" fill="#c8d0c4" font-family="monospace" font-size="7" text-anchor="middle">CP2102</text>
+          <rect x="128" y="14" width="159" height="55" rx="4" fill="#28382b" stroke="#627064"/>
+          <path d="M278 61v-7h-22v-7h23v-7h-23v-7h23v-7h-27v-6h-9" fill="none" stroke="#cda567" stroke-width="2.5" stroke-linejoin="round"/>
+          <rect x="128" y="14" width="118" height="55" rx="4" fill="url(#metal)" stroke="#e2e6d8" stroke-width=".85"/>
+          <rect x="129" y="15" width="116" height="53" rx="4" fill="url(#brushed)"/>
+          <path d="M133 20h108m-108 43h108" stroke="#f7f9e7" opacity=".45"/>
+          <text x="187" y="38" fill="#28382f" font-family="monospace" font-size="10.5" font-weight="bold" text-anchor="middle">ESP-WROOM-32</text>
+          <text x="187" y="51" fill="#37453c" font-family="monospace" font-size="7" text-anchor="middle">2.4 GHz · DEV MODULE</text>`);
+        pinHeader(core, root, espTopPins, 10);
+        pinHeader(core, root, espBottomPins, -8, { GND2: "GND" });
+        return root;
+      }
+    });
+
+    const tftPins = Object.fromEntries(["VCC", "GND", "CS", "RST", "DC", "SDA", "SCK", "BL"]
+      .map((pin, i) => [pin, [21 + 18.3 * i, 204]]));
+    PartsRegistry.register("tft-st7735-128x160", {
+      label: "ST7735 · 128×160 TFT", category: "Display",
+      footprint: { width: 170, height: 216 }, pins: tftPins,
+      render(instance, core) {
+        const root = partArt(core, `
+          <rect width="170" height="215" rx="7" fill="url(#red-pcb)" stroke="#e88369" stroke-width="1.15" filter="url(#contact)"/>
+          <path d="M5 48V9h89m70 6v184" stroke="#f7a088" stroke-opacity=".42" fill="none"/>
+          <rect x="13" y="13" width="144" height="179" rx="5" fill="#1d1515" stroke="#ce6e5a"/>
+          <rect x="18" y="18" width="134" height="168" rx="3" fill="#090b0a" stroke="#56423a"/>
+          <use href="#mount-hole" x="9" y="9"/><use href="#mount-hole" x="161" y="9"/>
+          <use href="#mount-hole" x="9" y="187"/><use href="#mount-hole" x="161" y="187"/>
+          <text x="85" y="9" text-anchor="middle" fill="#fce4db" font-family="monospace" font-size="7.5">1.8″ ST7735 · SPI</text>`);
+        const frame = core.svg("foreignObject", { x: 21, y: 22, width: 128, height: 160 }, root);
+        const shell = core.html("div", frame);
+        shell.className = "lcd-shell";
+        const canvas = core.html("canvas", shell);
+        canvas.width = 128;
+        canvas.height = 160;
+        canvas.setAttribute("aria-label", "128 by 160 display");
+        pinHeader(core, root, tftPins);
+        return root;
+      }
+    });
+
+    const ringPins = { VIN: [-16, 73], GND: [0, 73], DI: [16, 73] };
+    PartsRegistry.register("ws2812-ring-8", {
+      label: "WS2812 · 8 × RGB", category: "Light",
+      footprint: { width: 130, height: 144 }, pins: ringPins,
+      render(instance, core) {
+        const root = core.svg("g");
+        const defs = core.svg("defs", {}, root);
+        const cast = core.svg("g", { class: "cast" }, root);
+        const board = partArt(core, `
+          <circle r="65" fill="#101512" stroke="#171d18" stroke-width="2" filter="url(#contact)"/>
+          <circle r="49" fill="none" stroke="url(#pcb)" stroke-width="27"/>
+          <circle r="62.5" fill="none" stroke="#718073" stroke-opacity=".7"/>
+          <circle r="34.5" fill="#141d17" stroke="#58675a" stroke-opacity=".8"/>
+          <path d="M-25 55h50v22q0 4-4 4h-42q-4 0-4-4z" fill="#1b241d" stroke="#6a796d"/>
+          <circle r="39.5" fill="none" stroke="#aa8a60" stroke-width=".7" stroke-opacity=".38" stroke-dasharray="7 2 13 4"/>
+          <text y="-3" text-anchor="middle" fill="#e6eee1" font-family="monospace" font-size="8">WS2812</text>
+          <text y="10" text-anchor="middle" fill="#96aa9e" font-family="monospace" font-size="7">8 × RGB</text>`);
+        root.append(board);
+        pinHeader(core, root, ringPins, -7);
+        for (let index = 0; index < 8; index++) {
+          const angle = index * Math.PI / 4 - Math.PI / 2;
+          const x = Math.cos(angle) * 48, y = Math.sin(angle) * 48;
+          const gradientId = `light-${instance.id}-${index}`;
+          const gradient = core.svg("radialGradient", { id: gradientId }, defs);
+          const near = core.svg("stop", { class: "cast-color", "stop-color": "#83ffb6", "stop-opacity": .86 }, gradient);
+          core.svg("stop", { offset: "1", "stop-color": "#000", "stop-opacity": 0 }, gradient);
+          const glow = core.svg("ellipse", { cx: x * 1.7, cy: y * 1.7 + 8, rx: 94, ry: 78, fill: `url(#${gradientId})`, opacity: 0 }, cast);
+          const lamp = core.svg("g", { transform: `translate(${x} ${y}) rotate(${index * 45})`, "data-led": index }, root);
+          core.svg("rect", { x: -9, y: -8, width: 18, height: 16, rx: 2, fill: "#7f8277" }, lamp);
+          core.svg("rect", { x: -7.3, y: -7.2, width: 14.6, height: 14.4, rx: 1.6, fill: "#e2deca", stroke: "#b3b9a9", "stroke-width": .6 }, lamp);
+          const halo = core.svg("circle", { r: 10, opacity: 0, filter: "url(#lamp-bloom)" }, lamp);
+          const die = core.svg("rect", { x: -4.5, y: -4.5, width: 9, height: 9, rx: 1.35, fill: "#bfb8a2" }, lamp);
+          const stripes = core.svg("path", { d: "M-2.6 -1.7h5.2m-5.2 1.7h5.2m-5.2 1.7h5.2", stroke: "#fff4d7", "stroke-width": .7 }, lamp);
+          core.svg("text", { y: -11.4, transform: `rotate(${-index * 45} 0 -12)`, fill: "#becbbc",
+            "font-family": "monospace", "font-size": 6.4, "text-anchor": "middle" }, lamp, index);
+          (root.lamps ??= []).push({ near, glow, die, halo, stripes, lastColor: "", lastStrength: -1 });
+        }
+        return root;
+      },
+      onState(el, state) {
+        for (const [index, lamp] of el.firstElementChild.lamps.entries()) {
+          const { color, strength } = state.leds[index];
+          if (lamp.lastColor !== color) {
+            lamp.near.setAttribute("stop-color", color);
+            lamp.halo.setAttribute("fill", color);
+            lamp.lastColor = color;
+            lamp.lastStrength = -1;
+          }
+          const level = Math.round(strength * state.brightness * 100) / 100;
+          if (level === lamp.lastStrength) continue;
+          lamp.lastStrength = level;
+          lamp.glow.setAttribute("opacity", level * .54);
+          lamp.halo.setAttribute("opacity", Math.min(1, level * 1.8));
+          lamp.die.style.fill = level ? `color-mix(in srgb, ${color} ${Math.min(100, level * 340)}%, #bfb8a2)` : "#bfb8a2";
+          lamp.stripes.setAttribute("opacity", .35 + Math.min(.65, level * 1.7));
+        }
+      }
+    });
+
+    const switchPins = { A1: [0, 0], B1: [2 * boardPitch, 0], A2: [0, 65.2], B2: [2 * boardPitch, 65.2] };
+    PartsRegistry.register("tactile-switch-4p", {
+      label: "Tactile switch · A1/A2 and B1/B2 are paired", category: "Input",
+      footprint: { width: 57, height: 65.2 }, pins: switchPins,
+      render(instance, core) {
+        const root = core.svg("g");
+        for (const [x, y] of Object.values(switchPins)) {
+          const d = `M${x} ${y}v${y ? -14 : 14}`;
+          core.svg("path", { d, stroke: "#363d35", "stroke-width": 6, "stroke-linecap": "round" }, root);
+          core.svg("path", { d, stroke: "url(#metal)", "stroke-width": 3.4, "stroke-linecap": "round" }, root);
+        }
+        root.append(partArt(core, `
+          <rect x="-10" y="11" width="57" height="45" rx="7" fill="url(#pcb)" stroke="#838e81" filter="url(#contact)"/>
+          <path d="M-3 14h42" stroke="#bbc8b5" stroke-opacity=".55"/>
+          <ellipse cx="18.6" cy="34" rx="19" ry="17" fill="url(#metal)" stroke="#333b32"/>
+          <g class="switch-cap">
+            <ellipse cx="18.6" cy="31" rx="15.7" ry="13" fill="#111612" stroke="#0a0f0c" stroke-width="2"/>
+            <ellipse cx="18.6" cy="27.3" rx="15.6" ry="12.7" fill="url(#pcb)" stroke="#555e55" stroke-width=".7"/>
+            <path d="M7 23q8-8 19-4" fill="none" stroke="#9ca899" stroke-opacity=".4"/>
+          </g>`));
+        return root;
+      },
+      onClick(el, instance, api) {
+        const cap = el.querySelector(".switch-cap");
+        cap.animate([{ transform: "translateY(4px) scale(.94)" }, { transform: "translateY(0) scale(1)" }], {
+          duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 145, easing: "ease-out"
+        });
+        api.buttonPress(instance.id);
+      }
+    });
+
+    const bandColors = ["#1b1c21", "#714532", "#d84435", "#e58737", "#f3d15c", "#56a673", "#497ec4", "#9468ae", "#92979a", "#ebe7dc"];
+    function resistorBands(value) {
+      const match = /^(\d+(?:\.\d+)?|\.\d+)\s*([kKM]?)\s*(?:Ω|ohms?)?$/.exec(String(value).trim());
+      const ohms = match ? Number(match[1]) * ({ "": 1, k: 1000, K: 1000, M: 1e6 }[match[2]]) : NaN;
+      for (const digits of [2, 3]) {
+        const multiplier = Math.floor(Math.log10(ohms) + 1e-10) - (digits - 1);
+        const significant = ohms / 10 ** multiplier;
+        const whole = Math.round(significant);
+        if (multiplier >= -2 && multiplier <= 9 && Math.abs(significant - whole) < 1e-8) {
+          const scaleColor = multiplier < 0 ? (multiplier === -1 ? "#d6b66e" : "#c5cacf") : bandColors[multiplier];
+          return [...String(whole)].map(digit => bandColors[Number(digit)]).concat(scaleColor, "#d6b66e");
+        }
+      }
+      throw new Error('Use a resistor value representable by color bands, such as "430Ω", "4.7kΩ", or "10kΩ".');
+    }
+
+    PartsRegistry.register("resistor-axial", {
+      label: "Axial resistor · ¼ W", category: "Passive",
+      footprint: { width: 74.4, height: 16 }, pins: { A: [0, 0], B: [4 * boardPitch, 0] },
+      validate(props) { resistorBands(props.value ?? "430Ω"); },
+      render(instance, core) {
+        const value = instance.props?.value ?? "430Ω";
+        const root = partArt(core, `
+          <path d="M0 0h74.4" stroke="#333c31" stroke-width="4.3" opacity=".47" transform="translate(0 3)"/>
+          <path d="M0 0h74.4" stroke="url(#metal)" stroke-width="2.8"/>
+          <path d="M12-5h6l4-2h30l4 2h6v10h-6l-4 2H22l-4-2h-6q-4-5 0-10z" fill="url(#resistor)" stroke="#7ba4b5" stroke-width=".75" filter="url(#contact)"/>`);
+        const bands = resistorBands(value);
+        for (const [i, color] of bands.entries()) {
+          const x = 23 + i * (bands.length === 4 ? 9 : 7);
+          core.svg("path", { d: `M${x} -6.5v13`, stroke: color, "stroke-width": 3.2 }, root);
+        }
+        core.svg("text", { x: 37.2, y: 15, fill: "#3c493d", "font-size": 8,
+          "text-anchor": "middle", "font-family": "monospace", "paint-order": "stroke", stroke: "#e2decf", "stroke-width": 2 }, root, value);
+        return root;
+      }
+    });
+
+    PartsRegistry.register("led-5mm", {
+      label: "5 mm diffused LED", category: "Light",
+      footprint: { width: 24, height: 32 }, pins: { A: [0, 0], K: [boardPitch, 0] },
+      validate(props) {
+        if (props.color != null && !WorkbenchCore.isColor(props.color)) throw new Error("LED color must be a CSS color.");
+      },
+      render(instance, core) {
+        const color = instance.props?.color ?? "#ef9d4e";
+        const root = partArt(core, `
+          <path d="M0 0v-9l5-6m13.6 15v-8l-5-7" fill="none" stroke="url(#metal)" stroke-width="3" stroke-linecap="round"/>
+          <ellipse cx="9.3" cy="-12" rx="12" ry="4.8" fill="#152019" filter="url(#contact)"/>`);
+        const pool = core.svg("circle", { class: "status-glow", cx: 9.3, cy: -21, r: 15, fill: color, filter: "url(#lamp-bloom)", opacity: 0 }, root);
+        const body = core.svg("path", { class: "diode-body", d: "M-.7-13v-9a10 10 0 0 1 20 0v9q-10 5-20 0z",
+          fill: color, "fill-opacity": .53, stroke: color, "stroke-width": .8 }, root);
+        core.svg("path", { d: "M2-19q0-10 7-11m-9 17q10 4 18 0", fill: "none", stroke: "#fff4d6", "stroke-opacity": .47 }, root);
+        root.indicator = { pool, body };
+        return root;
+      },
+      onState(el, state) {
+        const { pool, body } = el.firstElementChild.indicator;
+        const glow = state.indicator * state.brightness;
+        pool.setAttribute("opacity", glow * .86);
+        body.setAttribute("fill-opacity", Math.min(1, .44 + glow));
+      }
+    });
+
+    const sensorPins = { GND: [11, 73], VDD: [35, 73], GAIN: [59, 73], OUT: [83, 73], AR: [107, 73] };
+    PartsRegistry.register("mic-max9814", {
+      label: "MAX9814 · analog sound sensor", category: "Sensor",
+      footprint: { width: 121, height: 81 }, pins: sensorPins,
+      render(instance, core) {
+        const root = partArt(core, `
+          <rect width="121" height="81" rx="7" fill="url(#purple-pcb)" stroke="#ba9bce" filter="url(#contact)"/>
+          <path d="M7 9v59m107-59H78L66 21H53m-8 41h43l8-7h18" fill="none" stroke="#e0b2ec" stroke-opacity=".27"/>
+          <circle cx="31" cy="29" r="22" fill="#2f263b" opacity=".76" filter="url(#contact)"/>
+          <circle cx="30" cy="27" r="21" fill="url(#electret)" stroke="#e2e7de"/>
+          <circle cx="30" cy="27" r="15" fill="url(#foam)" stroke="#495449" stroke-width="1.2"/>
+          <path d="M15 18a18 18 0 0 1 25-7" fill="none" stroke="#fffbd9" stroke-opacity=".78"/>
+          <rect x="60" y="39" width="19" height="11" rx="1.4" fill="#26252a" stroke="#a88ab0" stroke-width=".6"/>
+          <path d="M64 37v3m4-3v3m4-3v3m4-3v3m-12 10v3m4-3v3m4-3v3m4-3v3" stroke="#c9c0c7"/>
+          <g fill="#f3e8f6" font-family="monospace"><text x="58" y="22" font-size="8.5">MAX9814</text><text x="58" y="33" font-size="7">ANALOG SENSOR</text></g>
+          <circle class="level-glow" cx="104" cy="46" r="8" fill="#77ffca" opacity=".12" filter="url(#lamp-bloom)"/>
+          <circle class="level-dot" cx="104" cy="46" r="2.7" fill="#77ffca" opacity=".25"/>`);
+        pinHeader(core, root, sensorPins);
+        return root;
+      },
+      onState(el, state) {
+        el.querySelector(".level-glow").setAttribute("opacity", .09 + state.level * .78);
+        el.querySelector(".level-dot").setAttribute("opacity", .18 + state.level * .82);
+      }
+    });
+
+    // ========================================================================
+    // 3 · BOARD_PRESETS — JSON data, validation, import/export, and persistence
+    // ========================================================================
+    // A board has {name, description?, parts, wires, meta?}. A part is
+    // {id, type, at, rotation?, props?}. "at" is a socket or {x, y}.
+    // A wire is {from, to, color, label?, arc?}. Use a socket, "partId.pin",
+    // or {x, y} at either end. An arc can be a signed bend in SVG units or
+    // {c1: {x, y}, c2: {x, y}} with absolute Bézier control points.
+    const BOARD_PRESETS = {
+      starter: {
+        name: "LED Ring + Button",
+        description: "Addressable ring, tactile input, and a separate status LED.",
+        parts: [
+          { id: "mcu", type: "esp32-devkit-30", at: "E1" },
+          { id: "ring", type: "ws2812-ring-8", at: { x: 700, y: 143 } },
+          { id: "dataR", type: "resistor-axial", at: "A22", props: { value: "430Ω" } },
+          { id: "button", type: "tactile-switch-4p", at: "E27" },
+          { id: "statusLed", type: "led-5mm", at: "F23", props: { color: "#e9ad65" } },
+          { id: "ledR", type: "resistor-axial", at: "I20", props: { value: "330Ω" } }
+        ],
+        wires: [
+          { from: "mcu.VIN", to: "B+1", color: "#c85b53", label: "USB supply", arc: -28 },
+          { from: "B+25", to: "ring.VIN", color: "#ca6458", label: "Ring supply",
+            arc: { c1: { x: 885, y: 555 }, c2: { x: 840, y: 236 } } },
+          { from: "mcu.GND", to: "T-2", color: "#485962", label: "Upper ground", arc: -21 },
+          { from: "mcu.GND2", to: "B-2", color: "#485962", label: "Lower ground", arc: 14 },
+          { from: "ring.GND", to: "T-24", color: "#4c6068", label: "Ring ground", arc: -14 },
+          { from: "mcu.G26", to: "dataR.A", color: "#dca743", label: "Ring data",
+            arc: { c1: { x: 445, y: 615 }, c2: { x: 525, y: 526 } } },
+          { from: "dataR.B", to: "ring.DI", color: "#e1b858", label: "Data through 430Ω", arc: 32 },
+          { from: "button.A2", to: "mcu.G27", color: "#a082d9", label: "Button input",
+            arc: { c1: { x: 682, y: 548 }, c2: { x: 337, y: 604 } } },
+          { from: "button.B2", to: "B-24", color: "#4d6168", label: "Button ground", arc: -22 },
+          { from: "mcu.G23", to: "ledR.A", color: "#539ebd", label: "Status output", arc: -34 },
+          { from: "ledR.B", to: "statusLed.A", color: "#c57d56", label: "LED current limit", arc: 21 },
+          { from: "statusLed.K", to: "B-18", color: "#586a71", label: "LED ground", arc: -21 }
+        ],
+        meta: { initialMode: "Idle" }
+      },
+      full: {
+        name: "Full Test Bench",
+        description: "SPI display, addressable ring, push button, and analog sound-level sensor.",
+        parts: [
+          { id: "mcu", type: "esp32-devkit-30", at: "E1" },
+          { id: "display", type: "tft-st7735-128x160", at: { x: 371, y: 24 } },
+          { id: "ring", type: "ws2812-ring-8", at: { x: 752, y: 147 } },
+          { id: "dataR", type: "resistor-axial", at: "A22", props: { value: "430Ω" } },
+          { id: "button", type: "tactile-switch-4p", at: "E27" },
+          { id: "sensor", type: "mic-max9814", at: { x: 677, y: 324 } }
+        ],
+        wires: [
+          { from: "mcu.3V3", to: "T+1", color: "#be5149", label: "3.3 V rail", arc: -28 },
+          { from: "mcu.GND", to: "T-2", color: "#4b6269", label: "Upper ground", arc: -18 },
+          { from: "mcu.GND2", to: "B-2", color: "#4b6269", label: "Lower ground", arc: 17 },
+          { from: "mcu.VIN", to: "B+1", color: "#c6524d", label: "USB supply", arc: -33 },
+          { from: "B+25", to: "ring.VIN", color: "#c86655", label: "Ring supply",
+            arc: { c1: { x: 863, y: 603 }, c2: { x: 882, y: 233 } } },
+          { from: "ring.GND", to: "T-23", color: "#4b646d", label: "Ring ground", arc: -17 },
+          { from: "display.VCC", to: "T+9", color: "#d55d52", label: "Display supply", arc: -5 },
+          { from: "display.GND", to: "T-10", color: "#424f5a", label: "Display ground", arc: 3 },
+          { from: "display.CS", to: "mcu.G5", color: "#dca94b", label: "Chip select",
+            arc: { c1: { x: 429, y: 299 }, c2: { x: 368, y: 344 } } },
+          { from: "display.RST", to: "mcu.G17", color: "#9f83c9", label: "Reset", arc: -19 },
+          { from: "display.DC", to: "mcu.G16", color: "#d68451", label: "Data / command", arc: -20 },
+          { from: "display.SDA", to: "mcu.G23", color: "#5ca679", label: "SPI data", arc: -10 },
+          { from: "display.SCK", to: "mcu.G18", color: "#539ec4", label: "SPI clock", arc: -22 },
+          { from: "display.BL", to: "T+14", color: "#bd524c", label: "Backlight supply", arc: -9 },
+          { from: "mcu.G26", to: "dataR.A", color: "#d4a24a", label: "Ring data",
+            arc: { c1: { x: 436, y: 593 }, c2: { x: 566, y: 536 } } },
+          { from: "dataR.B", to: "ring.DI", color: "#edc463", label: "Data through 430Ω",
+            arc: { c1: { x: 672, y: 281 }, c2: { x: 770, y: 290 } } },
+          { from: "button.A2", to: "mcu.G27", color: "#9877ce", label: "Button input",
+            arc: { c1: { x: 690, y: 554 }, c2: { x: 356, y: 594 } } },
+          { from: "button.B2", to: "B-24", color: "#4c6166", label: "Button ground", arc: 15 },
+          { from: "sensor.VDD", to: "T+20", color: "#cc6858", label: "Sensor supply",
+            arc: { c1: { x: 663, y: 405 }, c2: { x: 642, y: 314 } } },
+          { from: "sensor.GND", to: "B-16", color: "#4c6066", label: "Sensor ground", arc: -18 },
+          { from: "sensor.OUT", to: "mcu.G34", color: "#56b1b0", label: "Analog level",
+            arc: { c1: { x: 846, y: 510 }, c2: { x: 542, y: 600 } } }
+        ],
+        meta: { initialMode: "Idle" }
+      }
+    };
+
+    const BoardEditor = (() => {
+      const $ = id => document.getElementById(id);
+      const preset = $("preset");
+      const dialog = $("editor");
+      const input = $("config-input");
+      const feedback = $("editor-feedback");
+      const storageKey = "breadboard-workbench/board-v1";
+      let active = "starter";
+      let basePreset = "starter";
+      let custom = null;
+      let board;
+      let onInstalled = () => {};
+
+      function snapshot(config) {
+        return JSON.parse(JSON.stringify(config));
+      }
+
+      function save() {
+        try {
+          if (custom) localStorage.setItem(storageKey, JSON.stringify({ config: custom, basePreset, active }));
+          else localStorage.removeItem(storageKey);
+          return true;
+        } catch {
+          return false;
+        }
+      }
+
+      function updateChoices() {
+        preset.replaceChildren();
+        for (const [key, config] of Object.entries(BOARD_PRESETS)) preset.add(new Option(config.name, key));
+        if (custom) preset.add(new Option("Custom board", "custom"));
+        preset.value = active;
+      }
+
+      function updateInspector() {
+        const { name, description, parts, wires } = board;
+        $("board-name").textContent = name;
+        $("board-description").textContent = description ?? "";
+        $("board-description").hidden = !description;
+        $("part-count").textContent = parts.length === 1 ? "1 component" : `${parts.length} components`;
+        $("wire-count").textContent = String(wires.length);
+        $("button-hint").hidden = !parts.some(part => part.type === "tactile-switch-4p");
+        const rows = document.createDocumentFragment();
+        if (!wires.length) {
+          const row = document.createElement("li");
+          row.textContent = "No jumpers on this board.";
+          rows.append(row);
+        }
+        for (const wire of wires) {
+          const item = document.createElement("li");
+          const dot = document.createElement("i");
+          dot.className = "wire-dot";
+          dot.style.backgroundColor = wire.color;
+          dot.setAttribute("aria-hidden", "true");
+          item.append(dot, `${WorkbenchCore.refLabel(wire.from)} → ${WorkbenchCore.refLabel(wire.to)}`);
+          if (wire.label) {
+            const caption = document.createElement("span");
+            caption.className = "entry-label";
+            caption.textContent = wire.label;
+            item.append(caption);
+          }
+          rows.append(item);
+        }
+        $("netlist").replaceChildren(rows);
+      }
+
+      function install(config, key) {
+        const next = snapshot(config);
+        WorkbenchCore.mount(next);
+        board = next;
+        active = key;
+        updateInspector();
+        onInstalled(board);
+      }
+
+      function report(text, error = false) {
+        feedback.textContent = text;
+        feedback.dataset.error = String(error);
+      }
+
+      function appliedJSON() {
+        return JSON.stringify(board, null, 2);
+      }
+
+      function apply(config) {
+        const prior = active !== "custom" ? active : basePreset;
+        install(config, "custom");
+        basePreset = prior;
+        custom = board;
+        updateChoices();
+        return save();
+      }
+
+      function choose(key) {
+        install(key === "custom" ? custom : BOARD_PRESETS[key], key);
+        updateChoices();
+        save();
+      }
+
+      function restore() {
+        try {
+          const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");
+          if (saved?.config) {
+            basePreset = Object.hasOwn(BOARD_PRESETS, saved.basePreset) ? saved.basePreset : "starter";
+            custom = saved.config;
+            // Validate a saved draft even when a built-in board was selected.
+            WorkbenchCore.mount(custom);
+            choose(saved.active === "custom" || Object.hasOwn(BOARD_PRESETS, saved.active) ? saved.active : "custom");
+            return;
+          }
+        } catch {
+          custom = null;
+          basePreset = "starter";
+        }
+        choose("starter");
+      }
+
+      function applyText(source, message) {
+        try {
+          const config = JSON.parse(source);
+          const saved = apply(config);
+          input.value = appliedJSON();
+          report(saved ? `${message} Saved locally.` : `${message} Browser storage is unavailable. Export to keep a copy.`);
+        } catch (error) {
+          report(error.message, true);
+        }
+      }
+
+      function exportBoard() {
+        const url = URL.createObjectURL(new Blob([appliedJSON() + "\n"], { type: "application/json" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "board.json";
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        report("Exported board.json.");
+      }
+
+      async function copyBoard() {
+        const text = appliedJSON();
+        try {
+          await navigator.clipboard.writeText(text);
+          report("Copied the applied board.");
+          return;
+        } catch {
+          const selection = document.createElement("textarea");
+          selection.value = text;
+          selection.setAttribute("aria-label", "Applied board");
+          selection.style.cssText = "position:absolute;opacity:0;pointer-events:none";
+          dialog.append(selection);
+          selection.select();
+          let copied = false;
+          try { copied = document.execCommand("copy"); }
+          catch { /* Clipboard access varies for local documents. */ }
+          if (copied) {
+            selection.remove();
+            $("copy").focus();
+            report("Copied the applied board.");
+          } else {
+            selection.remove();
+            input.focus();
+            if (input.value === text) {
+              input.select();
+              report("Clipboard access is unavailable. Use your browser’s Copy command on the selected JSON.");
+            } else {
+              report("Clipboard access is unavailable. Export board.json to save the applied board.");
+            }
+          }
+        }
+      }
+
+      function start(handler) {
+        onInstalled = handler;
+        restore();
+        preset.addEventListener("change", () => choose(preset.value));
+        $("reset").addEventListener("click", () => {
+          if (active === "custom") {
+            custom = null;
+            choose(basePreset);
+          } else {
+            choose(active);
+          }
+          WorkbenchAPI.log("Preset reset.");
+        });
+        $("open-editor").addEventListener("click", () => {
+          input.value = appliedJSON();
+          report("");
+          dialog.showModal();
+          input.focus();
+        });
+        $("apply").addEventListener("click", () => applyText(input.value, "Board applied."));
+        $("import").addEventListener("click", () => $("import-file").click());
+        $("import-file").addEventListener("change", async event => {
+          const file = event.target.files[0];
+          event.target.value = "";
+          if (!file) return;
+          try { applyText(await file.text(), "Board imported."); }
+          catch (error) { report(`Could not read the file · ${error.message}`, true); }
+        });
+        $("export").addEventListener("click", exportBoard);
+        $("copy").addEventListener("click", copyBoard);
+      }
+
+      return Object.freeze({ start, apply });
+    })();
+
+    // ========================================================================
+    // 4 · WorkbenchAPI — local demos and optional integration hooks
+    // ========================================================================
+    // setLed(index, color) overrides one die (0–7) on each ring.
+    // setAllLeds(colors) overrides all eight, or takes one color for every die.
+    // getDisplayContext(partId?) transfers painting of that display to the caller.
+    // setLevel(0..1) supplies a sensor level. setStatus(label, tone?) accepts
+    // ready, active, warn, or error. Mode changes restore built-in output.
+    // onButton(fn) receives {id, presses, mode}. onTick(fn) receives
+    // {time, mode, presses, level, brightness}, with time in milliseconds.
+    // Both return unsubscribe functions. log(msg) appends to the event drawer.
+    // loadBoard(config) applies and saves a JSON board or throws a validation
+    // error. Call these hooks from your own code; the built-in demo runs locally.
+    const WorkbenchAPI = (() => {
+      const $ = id => document.getElementById(id);
+      const modes = ["Idle", "Pulse", "Sweep", "Rainbow", "Alert"];
+      const controls = [...document.querySelectorAll("[data-mode]")];
+      const buttonHooks = new Set();
+      const tickHooks = new Set();
+      const displayOwners = new Set();
+      const ledOverrides = Array(8).fill(null);
+      const faults = new WeakSet();
+      const eventList = $("events");
+      let mode = "Idle";
+      let modeRevision = 0;
+      let presses = 0;
+      let levelOverride = null;
+      let brightness = Number($("brightness").value) / 100;
+
+      function log(message) {
+        const event = document.createElement("li");
+        const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+        event.textContent = `${time} · ${String(message)}`;
+        eventList.prepend(event);
+        if (eventList.childElementCount > 60) eventList.lastElementChild.remove();
+        $("event-count").textContent = String(eventList.childElementCount);
+      }
+
+      function setStatus(label, tone = "ready") {
+        $("status-label").textContent = String(label);
+        $("status").dataset.tone = ["ready", "active", "warn", "error"].includes(tone) ? tone : "ready";
+        $("status").title = String(label);
+      }
+
+      function subscribe(set, fn) {
+        if (typeof fn !== "function") throw new TypeError("Expected a callback function.");
+        set.add(fn);
+        return () => set.delete(fn);
+      }
+
+      function notify(list, value) {
+        for (const fn of [...list]) {
+          try { fn(value, api); }
+          catch (error) {
+            list.delete(fn);
+            log(`Callback stopped · ${error.message}`);
+          }
+        }
+      }
+
+      function requireColor(color) {
+        if (!WorkbenchCore.isColor(color)) throw new TypeError("Expected a CSS color.");
+        return color;
+      }
+
+      function setLed(index, color) {
+        if (!Number.isInteger(index) || index < 0 || index > 7) throw new RangeError("LED index must be 0–7.");
+        ledOverrides[index] = requireColor(color);
+      }
+
+      function setAllLeds(colors) {
+        const next = Array.isArray(colors) ? colors : Array(8).fill(colors);
+        if (next.length !== 8) throw new RangeError("Supply eight LED colors.");
+        ledOverrides.splice(0, 8, ...Array.from(next, requireColor));
+      }
+
+      function getDisplayContext(partId) {
+        for (const { el, instance } of WorkbenchCore.getParts()) {
+          if (partId != null && instance.id !== partId) continue;
+          const canvas = el.querySelector("canvas");
+          if (canvas) {
+            displayOwners.add(instance.id);
+            return canvas.getContext("2d");
+          }
+        }
+        return null;
+      }
+
+      function setLevel(value) {
+        if (!Number.isFinite(value)) throw new TypeError("Level must be a finite number.");
+        levelOverride = Math.max(0, Math.min(1, value));
+      }
+
+      function demoLeds(time) {
+        const angle = time * Math.PI / 900;
+        const lead = Math.floor(time / 115) % 8;
+        return Array.from({ length: 8 }, (_, index) => {
+          const distance = (lead - index + 8) % 8;
+          if (mode === "Pulse") return { color: "#65d7f3", strength: .19 + .78 * (.5 - .5 * Math.cos(angle)) };
+          if (mode === "Sweep") return { color: distance < 3 ? "#76dbff" : "#40627b", strength: [1, .52, .21][distance] ?? .02 };
+          if (mode === "Rainbow") return { color: `hsl(${(time / 18 + index * 45) % 360} 88% 58%)`, strength: .87 };
+          if (mode === "Alert") return { color: "#ff664f", strength: (Math.floor(time / 240) + index) % 2 ? .16 : 1 };
+          return { color: "#77e1a7", strength: .36 };
+        });
+      }
+
+      function drawDisplay(canvas, state) {
+        const ctx = canvas.getContext("2d");
+        ctx.clearRect(0, 0, 128, 160);
+        ctx.fillStyle = "#0a1413";
+        ctx.fillRect(0, 0, 128, 160);
+        ctx.fillStyle = "#bcecd4";
+        ctx.font = "bold 9px monospace";
+        ctx.fillText("BENCH TELEMETRY", 7, 14);
+        const colors = ["#ff665a", "#f7ae61", "#f7db69", "#63dc8a", "#59d7de", "#6a9ded", "#ae88ec"];
+        for (const [i, color] of colors.entries()) {
+          ctx.fillStyle = color;
+          ctx.fillRect(8 + i * 16, 22, 15, 24);
+        }
+        ctx.strokeStyle = "#29443a";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(7.5, 54.5, 113, 57);
+        ctx.beginPath();
+        for (const y of [68.5, 83.5, 98.5]) { ctx.moveTo(8, y); ctx.lineTo(121, y); }
+        for (const x of [27.5, 47.5, 67.5, 87.5, 107.5]) { ctx.moveTo(x, 55); ctx.lineTo(x, 112); }
+        ctx.stroke();
+        ctx.strokeStyle = "#84f1bc";
+        ctx.beginPath();
+        for (let x = 0; x < 112; x++) {
+          const phase = x / 8 + state.time / 280;
+          const y = Math.round(84 + Math.sin(phase) * (4 + state.level * 12) + Math.sin(phase * 2.2) * 3);
+          if (x === 0) ctx.moveTo(9, y + .5);
+          else ctx.lineTo(9 + x, y + .5);
+        }
+        ctx.stroke();
+        ctx.fillStyle = "#b9d7c8";
+        ctx.font = "8px monospace";
+        ctx.fillText(`LEVEL ${Math.round(state.level * 100)}%`, 8, 124);
+        ctx.fillStyle = "#9df5c5";
+        ctx.fillRect(8, 129, Math.round(112 * state.level), 3);
+        ctx.fillStyle = "#223a31";
+        ctx.fillRect(0, 138, 128, 22);
+        ctx.fillStyle = "#e3f4e9";
+        ctx.fillText(`PRESSES ${state.presses}`, 8, 152);
+        ctx.textAlign = "right";
+        ctx.fillText(state.mode.toUpperCase(), 121, 152);
+        ctx.textAlign = "left";
+      }
+
+      function update(time) {
+        const revision = modeRevision;
+        const demoLevel = .28 + .18 * Math.sin(time / 320) + .08 * Math.cos(time / 115);
+        const view = { time, mode, presses, level: levelOverride ?? demoLevel, brightness };
+        notify(tickHooks, view);
+        if (revision !== modeRevision) return;
+
+        const leds = demoLeds(time);
+        ledOverrides.forEach((color, index) => { if (color) leds[index] = { color, strength: 1 }; });
+        const state = {
+          ...view, level: levelOverride ?? demoLevel, brightness, leds,
+          indicator: mode === "Alert" ? leds[0].strength : (.38 + .5 * leds[0].strength)
+        };
+        for (const { el, instance, definition } of WorkbenchCore.getParts()) {
+          if (faults.has(el)) continue;
+          try {
+            definition.onState?.(el, state, api);
+            const canvas = el.querySelector("canvas");
+            if (canvas && instance.type === "tft-st7735-128x160" && !displayOwners.has(instance.id)) drawDisplay(canvas, state);
+          } catch (error) {
+            faults.add(el);
+            log(`${instance.id} update stopped · ${error.message}`);
+          }
+        }
+      }
+
+      function selectMode(next, writeEvent = true) {
+        mode = next;
+        modeRevision++;
+        ledOverrides.fill(null);
+        displayOwners.clear();
+        levelOverride = null;
+        for (const control of controls) control.setAttribute("aria-pressed", String(control.dataset.mode === mode));
+        setStatus(mode, mode === "Alert" ? "warn" : mode === "Idle" ? "ready" : "active");
+        if (writeEvent) log(`Mode · ${mode}`);
+        WorkbenchCore.startLoop(update);
+      }
+
+      function buttonPress(id) {
+        presses++;
+        selectMode(modes[(modes.indexOf(mode) + 1) % modes.length], false);
+        log(`${id} pressed · ${mode} · #${presses}`);
+        notify(buttonHooks, { id, presses, mode });
+      }
+
+      function start() {
+        $("room").addEventListener("change", event => {
+          const dark = event.target.checked;
+          $("workspace").classList.toggle("dark", dark);
+          $("room-label").textContent = dark ? "Dark Room" : "Daylight";
+        });
+        $("brightness").addEventListener("input", event => {
+          brightness = Number(event.target.value) / 100;
+          $("brightness-value").textContent = `${event.target.value}%`;
+        });
+        WorkbenchCore.onActivate(({ el, instance, definition }) => {
+          try { definition.onClick(el, instance, api); }
+          catch (error) { log(`${instance.id} interaction failed · ${error.message}`); }
+        });
+        for (const control of controls) control.addEventListener("click", () => selectMode(control.dataset.mode));
+        BoardEditor.start(config => {
+          presses = 0;
+          selectMode(modes.includes(config.meta?.initialMode) ? config.meta.initialMode : "Idle", false);
+          log(`Board loaded · ${config.name}`);
+        });
+      }
+
+      const api = Object.freeze({
+        setLed, setAllLeds, getDisplayContext, setStatus, setLevel, log,
+        onButton: fn => subscribe(buttonHooks, fn),
+        onTick: fn => subscribe(tickHooks, fn),
+        loadBoard: config => BoardEditor.apply(config),
+        buttonPress
+      });
+      window.WorkbenchAPI = api;
+      start();
+      return api;
+    })();
+  </script>
+</body>
+</html>
